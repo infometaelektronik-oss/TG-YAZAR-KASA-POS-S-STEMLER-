@@ -1,0 +1,5 @@
+TG Yazar Kasa POS uygulamamın açılışına ekteki tg-pos-splash.html dosyasındaki kurumsal Splash Screen mimarisini uygula:
+- Koyu lacivert (#020714) zemin üzerinde canlı ağ parçacıkları ve dönen SVG telemetri halkaları olsun.
+- Ortada kare çerçevesiz şeffaf PNG logom (tg-logo-seffaf.png) süzülme, nefes alan mavi aura ve alfa maskeli çapraz metalik parlama animasyonuyla yer alsın.
+- Altında GİB/PCI-DSS güvenlik rozetleri, 4 aşamalı telemetri yükleme çubuğu ve Web Audio API ile kurumsal açılış/hazır sesi bulunsun.
+- 2.8 saniye sonunda yumuşak fade-out ile ana POS satış ekranına geçsin.

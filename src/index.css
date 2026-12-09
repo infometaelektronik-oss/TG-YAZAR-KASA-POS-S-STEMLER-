@@ -1,0 +1,241 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .font-serif-luxury {
+    font-family: 'Playfair Display', Georgia, Cambria, serif;
+  }
+
+  .font-display-modern {
+    font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom crisp scrollbars for internal POS lists */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.75);
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Corporate TG POS Splash Screen Animations (GPU-only transform/opacity for 60fps instant boot) */
+.splash-ambient-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(720px, 92vw);
+  height: min(720px, 92vw);
+  transform: translate3d(-50%, -50%, 0);
+  background: radial-gradient(
+    circle,
+    rgba(14, 165, 233, 0.22) 0%,
+    rgba(37, 99, 235, 0.1) 36%,
+    rgba(2, 7, 20, 0) 70%
+  );
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: splashBreathe 5.5s ease-in-out infinite;
+}
+
+@keyframes splashBreathe {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: translate3d(-50%, -50%, 0) scale(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1.03);
+  }
+}
+
+.splash-orbital-svg {
+  opacity: 1;
+  will-change: transform;
+  animation: splashRingEntrance 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.splash-ring-outer {
+  transform-origin: center;
+  will-change: transform;
+  animation: splashSpinSlow 24s linear infinite;
+}
+
+.splash-ring-inner {
+  transform-origin: center;
+  will-change: transform;
+  animation: splashSpinReverse 16s linear infinite;
+}
+
+.splash-ring-pulse {
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: splashRadarExpand 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes splashRingEntrance {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splashSpinSlow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashSpinReverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes splashRadarExpand {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.splash-logo-float-wrap {
+  transform-style: preserve-3d;
+  opacity: 1;
+  will-change: transform;
+  animation:
+    splashLogoLockIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards,
+    splashLogoLevitate 3.6s ease-in-out 0.38s infinite;
+  transition: transform 0.14s ease-out;
+}
+
+@keyframes splashLogoLockIn {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.92) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes splashLogoLevitate {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.02);
+  }
+}
+
+.splash-logo-png {
+  filter: drop-shadow(0 12px 24px rgba(2, 6, 23, 0.85));
+}
+
+.splash-logo-shine-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-image: url('/assets/aistudio/tg-logo-seffaf_8af6fcf2.png');
+  mask-image: url('/assets/aistudio/tg-logo-seffaf_8af6fcf2.png');
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  overflow: hidden;
+}
+
+.splash-shine-beam {
+  position: absolute;
+  inset: -20%;
+  background: linear-gradient(
+    115deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.14) 45%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(56, 189, 248, 0.22) 55%,
+    transparent 66%
+  );
+  will-change: transform;
+  transform: translate3d(-130%, 0, 0);
+  animation: splashMetallicSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) 0.25s 1;
+}
+
+@keyframes splashMetallicSweep {
+  0% {
+    transform: translate3d(-130%, 0, 0);
+  }
+  100% {
+    transform: translate3d(130%, 0, 0);
+  }
+}
+
+.splash-brand-meta {
+  opacity: 1;
+  will-change: transform, opacity;
+  animation: splashFadeSlideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes splashFadeSlideUp {
+  0% {
+    opacity: 0.7;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+

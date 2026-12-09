@@ -1,0 +1,6 @@
+{
+  "name": "TG Yazar Kasa POS & Smart Scraper",
+  "description": "Kapsamlı market yazar kasa POS sistemi: RS-232/USB/Ethernet terazi ve termal yazıcı desteği ile yapay zeka destekli TG Smart Scraper ürün veri toplama motoru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

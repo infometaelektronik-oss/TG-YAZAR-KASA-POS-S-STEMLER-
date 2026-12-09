@@ -1,0 +1,46 @@
+appId: com.tgpos.yazarkasa
+productName: TG Yazar Kasa POS
+copyright: Copyright © 2026 TG POS
+directories:
+  output: release
+  buildResources: public/assets/aistudio
+files:
+  - dist/**/*
+  - public/**/*
+  - electron/**/*
+  - server.ts
+  - src/server/**/*
+  - src/shared/**/*
+  - src/services/scaleProtocolParser.ts
+  - src/types/**/*
+  - package.json
+asarUnpack:
+  - "**/*.node"
+  - "server.ts"
+  - "src/server/**/*"
+  - "src/shared/**/*"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  category: public.app-category.business
+  target:
+    - target: dmg
+      arch:
+        - universal
+  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+linux:
+  category: Office
+  target:
+    - AppImage
+    - deb
+  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
