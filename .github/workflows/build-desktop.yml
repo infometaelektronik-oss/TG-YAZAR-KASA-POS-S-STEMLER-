@@ -44,7 +44,7 @@ jobs:
             os: ubuntu-latest
             platform: linux
             artifact_name: app-linux
-            eb_args: "--linux AppImage deb --x64"
+            eb_args: "--linux --x64"
             artifact_paths: |
               release/*.AppImage
               release/*.deb
@@ -70,6 +70,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Configure Windows Long Paths
         if: matrix.platform == 'win'
@@ -83,17 +84,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends fakeroot dpkg squashfs-tools desktop-file-utils rpm
           sudo apt-get install -y --no-install-recommends libfuse2t64 || sudo apt-get install -y --no-install-recommends libfuse2 || true
 
-      - name: Install Dependencies (Lockfile-Aware)
+      - name: Install Dependencies (Cross-Platform Lockfile-Safe)
         run: |
           install_deps() {
-            if [ -f package-lock.json ]; then
-              echo "package-lock.json found; running npm ci..."
+            local lock_marker="linux-x64"
+            if [ "${{ matrix.platform }}" = "win" ]; then
+              lock_marker="win32-x64"
+            elif [ "${{ matrix.platform }}" = "mac" ]; then
+              lock_marker="darwin-"
+            fi
+
+            if [ -f package-lock.json ] && grep -q "${lock_marker}" package-lock.json; then
+              echo "package-lock.json includes ${lock_marker} bindings; running npm ci..."
               if npm ci --legacy-peer-deps --no-audit --no-fund; then
                 return 0
               fi
-              echo "npm ci failed (lockfile out of sync or transient error); falling back to npm install..."
+              echo "npm ci failed; falling back to npm install..."
             else
-              echo "No lockfile found; running npm install..."
+              echo "Running npm install so native bindings for ${{ matrix.platform }} are resolved..."
             fi
             npm install --legacy-peer-deps --no-audit --no-fund
           }
@@ -180,6 +188,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Download Windows Artifact
         uses: actions/download-artifact@v8
