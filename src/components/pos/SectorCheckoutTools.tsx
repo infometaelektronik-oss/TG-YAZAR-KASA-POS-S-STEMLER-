@@ -38,6 +38,7 @@ interface SectorCheckoutToolsProps {
   onApplyCutQuantity: (qty: number, noteText: string) => void;
   onApplyCartDiscountPercent: (pct: number) => void;
   onQuickSearchChange: (q: string) => void;
+  allowCampaignDiscounts?: boolean;
 }
 
 const HOSPITALITY_TABLES = ['Masa 1', 'Masa 2', 'Masa 3', 'Masa 4', 'Gel-Al', 'Paket'];
@@ -62,6 +63,7 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
   onApplyCutQuantity,
   onApplyCartDiscountPercent,
   onQuickSearchChange,
+  allowCampaignDiscounts = true,
 }) => {
   // Hardware DIY m/m2 calculator state
   const [widthCm, setWidthCm] = useState('120');
@@ -92,10 +94,10 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                 ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                 : undefined
             }
-            className={`px-2 py-1 rounded-sm text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-all flex items-center gap-1 flex-shrink-0 ${
+            className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-all flex items-center gap-1 flex-shrink-0 ${
               isActive
-                ? 'border-transparent shadow-sm'
-                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                ? 'border-sky-400 shadow-sm'
+                : 'bg-[#091c3d] hover:bg-[#0f2957] text-slate-200 border-[#184384]'
             }`}
           >
             {isActive && <Check className="w-2.5 h-2.5" />}
@@ -112,19 +114,19 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
       <div
         data-testid="sector-checkout-tools-hospitality"
         style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-        className="border rounded-sm p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
+        className="border rounded-md p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-900 truncate">
-            <UtensilsCrossed className="w-3.5 h-3.5 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
+          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-100 truncate">
+            <UtensilsCrossed className="w-3.5 h-3.5 flex-shrink-0 text-amber-400" />
             <span className="truncate">{uxProfile.checkoutTitle}</span>
           </div>
           <button
             type="button"
             onClick={onToggleNumpad}
-            className="px-2 py-0.5 rounded-sm bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[10px] font-bold text-slate-800 inline-flex items-center gap-1 cursor-pointer flex-shrink-0"
+            className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#102c61] border border-[#1a4991] text-[10px] font-bold text-slate-100 inline-flex items-center gap-1 cursor-pointer flex-shrink-0"
           >
-            <Calculator className="w-3 h-3" />
+            <Calculator className="w-3 h-3 text-sky-400" />
             <span>{showNumpad ? 'Tuşları Gizle' : 'Tuş Takımı'}</span>
           </button>
         </div>
@@ -148,17 +150,17 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                     ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                     : undefined
                 }
-                className={`px-1.5 py-1 rounded-sm border text-[10px] font-extrabold cursor-pointer transition-all flex items-center justify-between gap-1 ${
+                className={`px-1.5 py-1 rounded-md border text-[10px] font-extrabold cursor-pointer transition-all flex items-center justify-between gap-1 ${
                   isCurrent
-                    ? 'border-transparent shadow-sm'
+                    ? 'border-sky-400 shadow-sm'
                     : itemCount > 0
-                    ? 'bg-amber-50 border-amber-400 text-amber-950'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
+                    ? 'bg-amber-950/60 border-amber-500/60 text-amber-200'
+                    : 'bg-[#091b3a] hover:bg-[#0e2752] border-[#184182] text-slate-200'
                 }`}
               >
                 <span className="truncate">{tbl}</span>
                 {itemCount > 0 && (
-                  <span className="px-1 rounded-sm bg-black/15 text-[9px] tabular-nums">{itemCount}</span>
+                  <span className="px-1 rounded-sm bg-black/35 text-[9px] tabular-nums">{itemCount}</span>
                 )}
               </button>
             );
@@ -177,32 +179,32 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
       <div
         data-testid="sector-checkout-tools-scale"
         style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-        className="border rounded-sm p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
+        className="border rounded-md p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-900 truncate">
-            <ScaleIcon className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0" />
+          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-100 truncate">
+            <ScaleIcon className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
             <span className="truncate">{uxProfile.checkoutTitle}</span>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={onScaleTare}
-              className="px-1.5 py-0.5 rounded-sm bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-slate-100 text-[10px] font-bold cursor-pointer"
             >
               DARA
             </button>
             <button
               type="button"
               onClick={onScaleZero}
-              className="px-1.5 py-0.5 rounded-sm bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-slate-100 text-[10px] font-bold cursor-pointer"
             >
               SIFIR
             </button>
             <button
               type="button"
               onClick={onToggleNumpad}
-              className="px-1.5 py-0.5 rounded-sm bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[10px] font-bold text-slate-800 cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-[10px] font-bold text-sky-200 cursor-pointer"
             >
               {showNumpad ? 'Tuş Gizle' : 'Tuşlar'}
             </button>
@@ -211,7 +213,7 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
 
         {/* High-Visibility Digital Scale & 1-Tap Gramaj Presets */}
         <div className="flex items-stretch gap-1">
-          <div className="bg-[#090d0a] border border-slate-700 rounded-sm px-2.5 py-1 flex items-center gap-2 min-w-[118px]">
+          <div className="bg-[#031814] border border-emerald-500/45 rounded-md px-2.5 py-1 flex items-center gap-2 min-w-[118px]">
             <span
               className={`w-2 h-2 rounded-full flex-shrink-0 ${
                 isScaleStable ? 'bg-emerald-400' : 'bg-amber-400'
@@ -239,10 +241,10 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                       ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                       : undefined
                   }
-                  className={`flex-1 min-w-[44px] py-1.5 px-1.5 rounded-sm border text-[11px] font-extrabold tabular-nums cursor-pointer transition-all ${
+                  className={`flex-1 min-w-[44px] py-1.5 px-1.5 rounded-md border text-[11px] font-extrabold tabular-nums cursor-pointer transition-all ${
                     isSelected
-                      ? 'border-transparent shadow-sm'
-                      : 'bg-slate-100 hover:bg-emerald-50 border-slate-300 text-slate-800'
+                      ? 'border-sky-400 shadow-sm'
+                      : 'bg-[#091b3a] hover:bg-[#0e2752] border-[#184182] text-slate-100'
                   }`}
                 >
                   {label}
@@ -264,17 +266,17 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
       <div
         data-testid="sector-checkout-tools-boutique"
         style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-        className="border rounded-sm p-2 space-y-1.5 flex-shrink-0 shadow-xs"
+        className="border rounded-md p-2 space-y-1.5 flex-shrink-0 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {uxProfile.key === 'gifts' ? (
-              <Gift className="w-3.5 h-3.5 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
+              <Gift className="w-3.5 h-3.5 flex-shrink-0 text-rose-400" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
+              <Sparkles className="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
             )}
             <span
-              className={`font-extrabold text-slate-900 truncate ${
+              className={`font-extrabold text-slate-100 truncate ${
                 isLuxury ? 'font-serif-luxury text-xs sm:text-sm' : 'text-[11px] sm:text-xs'
               }`}
             >
@@ -286,17 +288,17 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
             <button
               type="button"
               onClick={() => setNoteInputOpen((p) => !p)}
-              className="px-2 py-0.5 rounded-sm bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[10px] font-bold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-[10px] font-bold text-slate-100 inline-flex items-center gap-1 cursor-pointer"
             >
-              <FileText className="w-3 h-3" />
+              <FileText className="w-3 h-3 text-sky-400" />
               <span>{sectorKey === 'furniture' ? 'Teslimat / Kapora' : 'Sipariş Notu'}</span>
             </button>
             <button
               type="button"
               onClick={onToggleNumpad}
-              className="px-2 py-0.5 rounded-sm bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[10px] font-bold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-[10px] font-bold text-slate-100 inline-flex items-center gap-1 cursor-pointer"
             >
-              <Calculator className="w-3 h-3" />
+              <Calculator className="w-3 h-3 text-emerald-400" />
               <span>{showNumpad ? 'Hesabı Gizle' : 'Tuş Takımı'}</span>
             </button>
           </div>
@@ -315,7 +317,7 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                   ? 'Hediye kartı mesajı ve özel paket notu...'
                   : 'Müşteri tercihi, hediye notu veya tadilat bilgisi...'
               }
-              className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-sm border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-slate-500"
+              className="flex-1 min-w-0 px-2.5 py-1 text-[11px] rounded-md border border-[#1a4991] bg-[#040e21] text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-400"
             />
           </div>
         )}
@@ -334,11 +336,11 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
       <div
         data-testid="sector-checkout-tools-technical"
         style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-        className="border rounded-sm p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
+        className="border rounded-md p-1.5 space-y-1.5 flex-shrink-0 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-900 truncate">
-            <Wrench className="w-3.5 h-3.5 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
+          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-100 truncate">
+            <Wrench className="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
             <span className="truncate">{uxProfile.checkoutTitle}</span>
           </div>
 
@@ -352,8 +354,10 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                     ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                     : undefined
                 }
-                className={`px-2 py-0.5 rounded-sm text-[10px] font-bold border cursor-pointer ${
-                  serviceMode === 'sale' ? 'border-transparent' : 'bg-white border-slate-300 text-slate-700'
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                  serviceMode === 'sale'
+                    ? 'border-sky-400'
+                    : 'bg-[#091b3a] border-[#184182] text-slate-200'
                 }`}
               >
                 Cihaz Satışı
@@ -369,8 +373,10 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                     ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                     : undefined
                 }
-                className={`px-2 py-0.5 rounded-sm text-[10px] font-bold border cursor-pointer ${
-                  serviceMode === 'repair' ? 'border-transparent' : 'bg-white border-slate-300 text-slate-700'
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                  serviceMode === 'repair'
+                    ? 'border-sky-400'
+                    : 'bg-[#091b3a] border-[#184182] text-slate-200'
                 }`}
               >
                 Servis İş Emri
@@ -379,33 +385,33 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
           )}
 
           {(sectorKey === 'electronics' || sectorKey === 'phone_computer') && imeiItemCount > 0 && (
-            <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded-sm">
-              {imeiItemCount} IMEI/SN Bağlı
+            <span className="text-[10px] font-mono font-bold text-emerald-300 bg-[#031814] border border-emerald-500/45 px-1.5 py-0.5 rounded-md">
+              {imeiItemCount} {sectorKey === 'phone_computer' ? 'IMEI/SN Bağlı' : 'Seri No Bağlı'}
             </span>
           )}
         </div>
 
         {/* Hardware DIY: Live En x Boy -> m² Cut Calculator */}
         {sectorKey === 'hardware_diy' && (
-          <div className="flex flex-wrap items-center gap-1.5 bg-amber-50/70 border border-amber-300 rounded-sm p-1.5 text-[11px]">
-            <Ruler className="w-3.5 h-3.5 text-amber-800 flex-shrink-0" />
-            <span className="font-extrabold text-amber-950">m² Kesim:</span>
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#040f24] border border-amber-500/45 rounded-md p-1.5 text-[11px]">
+            <Ruler className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+            <span className="font-extrabold text-amber-200">m² Kesim:</span>
             <input
               type="number"
               value={widthCm}
               onChange={(e) => setWidthCm(e.target.value)}
-              className="w-14 px-1.5 py-0.5 border border-amber-400 rounded-sm bg-white font-mono font-bold text-center"
+              className="w-14 px-1.5 py-0.5 border border-[#1a4991] rounded-sm bg-[#071530] text-slate-100 font-mono font-bold text-center"
               title="En (cm)"
             />
-            <span className="font-bold text-slate-500">×</span>
+            <span className="font-bold text-slate-400">×</span>
             <input
               type="number"
               value={heightCm}
               onChange={(e) => setHeightCm(e.target.value)}
-              className="w-14 px-1.5 py-0.5 border border-amber-400 rounded-sm bg-white font-mono font-bold text-center"
+              className="w-14 px-1.5 py-0.5 border border-[#1a4991] rounded-sm bg-[#071530] text-slate-100 font-mono font-bold text-center"
               title="Boy (cm)"
             />
-            <span className="font-mono font-black text-amber-950 tabular-nums">
+            <span className="font-mono font-black text-emerald-400 tabular-nums">
               = {areaM2.toFixed(2).replace('.', ',')} m²
             </span>
             <button
@@ -419,7 +425,7 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                   );
                 }
               }}
-              className="ml-auto px-2 py-0.5 rounded-sm bg-amber-700 hover:bg-amber-600 text-white font-extrabold text-[10px] cursor-pointer"
+              className="ml-auto px-2 py-0.5 rounded-sm bg-amber-600 hover:bg-amber-500 text-white font-extrabold text-[10px] cursor-pointer"
             >
               Ölçüyü Uygula
             </button>
@@ -433,14 +439,14 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
             value={activeCart.customerNote || ''}
             onChange={(e) => onUpdateCartNote(e.target.value)}
             placeholder="Cihaz arızası, pil yüzdesi, ekran/kasa teslim notu yazın..."
-            className="w-full px-2 py-1 text-[11px] rounded-sm border border-purple-300 bg-purple-50/50 text-slate-900 font-medium focus:outline-none focus:border-purple-600"
+            className="w-full px-2.5 py-1 text-[11px] rounded-md border border-[#1a4991] bg-[#040e21] text-slate-100 placeholder-slate-400 font-medium focus:outline-none focus:border-sky-400"
           />
         )}
 
         {/* Automotive: OEM / Vehicle Lookup Input */}
         {sectorKey === 'automotive' && (
           <div className="flex items-center gap-1.5">
-            <Tag className="w-3.5 h-3.5 text-slate-600 flex-shrink-0" />
+            <Tag className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
             <input
               type="text"
               value={oemInput}
@@ -449,15 +455,15 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                 onQuickSearchChange(e.target.value);
               }}
               placeholder="OEM parça kodu veya uyumlu araç modeli ile filtrele..."
-              className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-sm border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+              className="flex-1 min-w-0 px-2.5 py-1 text-[11px] rounded-md border border-[#1a4991] bg-[#040e21] font-mono text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-400"
             />
           </div>
         )}
 
         {/* Pharmacy OTC Compliance Scope Notice */}
         {sectorKey === 'pharmacy_otc' && (
-          <div className="flex items-center gap-1.5 px-2 py-1 rounded-sm bg-emerald-50 border border-emerald-400 text-[10px] font-bold text-emerald-950">
-            <ShieldAlert className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0" />
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#031814] border border-emerald-500/45 text-[10px] font-bold text-emerald-200">
+            <ShieldAlert className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
             <span>
               Reçetesiz OTC, dermokozmetik &amp; lot/SKT satışı (İTS / Medula reçete işlemi içermez)
             </span>
@@ -474,12 +480,12 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
     <div
       data-testid="sector-checkout-tools-classic"
       style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-      className="border rounded-sm px-2 py-1 flex items-center justify-between gap-2 flex-shrink-0"
+      className="border rounded-md px-2 py-1 flex items-center justify-between gap-2 flex-shrink-0"
     >
       <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-1 min-w-0">
-        {sectorKey === 'stationery' && (
-          <div className="flex items-center gap-1 flex-shrink-0 pr-1 border-r border-slate-300">
-            <Percent className="w-3 h-3 text-indigo-700" />
+        {allowCampaignDiscounts && sectorKey === 'stationery' && (
+          <div className="flex items-center gap-1 flex-shrink-0 pr-1 border-r border-[#163c78]">
+            <Percent className="w-3 h-3 text-sky-400" />
             {[5, 10, 15, 0].map((pct) => (
               <button
                 key={pct}
@@ -488,7 +494,7 @@ export const SectorCheckoutTools: React.FC<SectorCheckoutToolsProps> = ({
                   audioService.clickKey();
                   onApplyCartDiscountPercent(pct);
                 }}
-                className="px-1.5 py-0.5 rounded-sm bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-[10px] font-extrabold text-indigo-900 cursor-pointer"
+                className="px-1.5 py-0.5 rounded-sm bg-[#091c3d] hover:bg-[#0f2b5c] border border-[#184384] text-[10px] font-extrabold text-sky-200 cursor-pointer"
               >
                 {pct === 0 ? 'İnd. Sıfırla' : `%${pct}`}
               </button>

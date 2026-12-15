@@ -3,10 +3,11 @@ import { BusinessProfileState, CashMovement, Sale, ZReport } from '../../types/p
 import { storageService } from '../../services/storageService';
 import { generateZReport } from '../../services/posCalculations';
 import { audioService } from '../../services/audioService';
-import { apiFetch, getAuthToken } from '../../services/apiClient';
+import { apiFetch, apiJson, getAuthToken } from '../../services/apiClient';
 import { assistantEventBus } from '../../services/assistantEventBus';
 import { PosHeaderBar } from '../layout/PosHeaderBar';
 import { ReceiptModal } from '../pos/ReceiptModal';
+import { CameraPhotoModal } from '../inventory/CameraPhotoModal';
 import { getSectorTheme } from '../../shared/sectorThemes';
 import {
   FileText,
@@ -20,10 +21,18 @@ import {
   Receipt,
   Eye,
   PieChart,
+  Download,
+  ShieldAlert,
+  Users,
+  Trash2,
+  Plus,
+  Camera,
+  Check,
+  Ban,
 } from 'lucide-react';
 
 interface ReportsScreenProps {
-  initialTab?: 'zreport' | 'analytics' | 'history';
+  initialTab?: 'zreport' | 'analytics' | 'history' | 'expenses' | 'cashiers';
   embedded?: boolean;
   businessProfile?: BusinessProfileState;
 }
@@ -42,9 +51,33 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   );
   const [biMetrics, setBiMetrics] = useState<any>(null);
 
+  const [expenses, setExpenses] = useState<any[]>([]);
+  const [expenseForm, setExpenseForm] = useState({
+    category: 'Kira & Fatura',
+    title: '',
+    amount: '',
+    vatRate: '20',
+    paymentMethod: 'cash' as 'cash' | 'bank' | 'card',
+    supplierName: '',
+  });
+  const [cashierStats, setCashierStats] = useState<any[]>([]);
+  const [anomalies, setAnomalies] = useState<any[]>([]);
+  const [remoteSummary, setRemoteSummary] = useState<any>(null);
+  const [isExportingFormat, setIsExportingFormat] = useState<'csv' | 'xml' | null>(null);
+
+  const featureFlags = businessProfile?.featureFlags;
+  const showExpensesSection = featureFlags?.expenses !== false;
+  const showAccountingExport = featureFlags?.accountingExport !== false;
+  const showRemoteSummary = featureFlags?.remoteSummary !== false;
+  const showCashierPerf = featureFlags?.cashierPerformance !== false;
+  const showAnomalySection = featureFlags?.anomalyDetection !== false;
+  const showExpensesTab = showExpensesSection || showAccountingExport || showRemoteSummary;
+  const showCashiersTab = showCashierPerf || showAnomalySection;
+
   const [countedCashInput, setCountedCashInput] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'zreport' | 'analytics' | 'history'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'zreport' | 'analytics' | 'history' | 'expenses' | 'cashiers'>(initialTab);
   const [selectedSaleForReceipt, setSelectedSaleForReceipt] = useState<Sale | null>(null);
+  const [snapshotAnomalyId, setSnapshotAnomalyId] = useState<string | null>(null);
 
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
   const showToast = (text: string, type: 'ok' | 'err' = 'ok') => {
@@ -59,10 +92,33 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
+    if (activeTab === 'expenses' && !showExpensesTab) setActiveTab('zreport');
+    if (activeTab === 'cashiers' && !showCashiersTab) setActiveTab('zreport');
+  }, [activeTab, showExpensesTab, showCashiersTab]);
+
+  useEffect(() => {
     if (activeTab === 'zreport') {
       assistantEventBus.emitEvent({ type: 'daily_report_opened' });
     }
   }, [activeTab]);
+
+  const loadExtendedReports = async () => {
+    if (!getAuthToken()) return;
+    try {
+      const [expRows, cashierRows, anomalyRows, summaryRow] = await Promise.all([
+        apiJson<any[]>('/api/expenses').catch(() => []),
+        apiJson<any[]>('/api/reports/cashier-performance').catch(() => []),
+        apiJson<any[]>('/api/security/anomalies').catch(() => []),
+        apiJson<any>('/api/reports/remote-summary').catch(() => null),
+      ]);
+      setExpenses(Array.isArray(expRows) ? expRows : []);
+      setCashierStats(Array.isArray(cashierRows) ? cashierRows : []);
+      setAnomalies(Array.isArray(anomalyRows) ? anomalyRows : []);
+      if (summaryRow) setRemoteSummary(summaryRow);
+    } catch {
+      // ignore offline
+    }
+  };
 
   useEffect(() => {
     if (!getAuthToken()) return;
@@ -107,6 +163,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
         if (biResp.ok) {
           setBiMetrics(await biResp.json());
         }
+        await loadExtendedReports();
       } catch {
         // stay on local storage fallback
       }
@@ -115,6 +172,90 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       active = false;
     };
   }, []);
+
+  const handleDownloadAccountingExport = async (format: 'csv' | 'xml') => {
+    if (!getAuthToken()) {
+      showToast('Muhasebe ihracatı için lütfen oturum açın', 'err');
+      return;
+    }
+    setIsExportingFormat(format);
+    try {
+      const resp = await apiFetch(`/api/reports/accounting-export?format=${format}`);
+      if (!resp.ok) {
+        throw new Error('Muhasebe dışa aktarımı başarısız oldu.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tg-pos-muhasebe.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`${format.toUpperCase()} muhasebe dosyası indirildi`);
+    } catch (err: any) {
+      showToast(err?.message || 'İhracat hatası', 'err');
+    } finally {
+      setIsExportingFormat(null);
+    }
+  };
+
+  const handleCreateExpense = async () => {
+    const amountNum = Number(expenseForm.amount);
+    if (!expenseForm.title.trim() || !Number.isFinite(amountNum) || amountNum <= 0) {
+      showToast('Gider başlığı ve geçerli tutar giriniz', 'err');
+      return;
+    }
+    try {
+      await apiJson('/api/expenses', {
+        method: 'POST',
+        body: JSON.stringify({
+          category: expenseForm.category,
+          title: expenseForm.title.trim(),
+          amount: amountNum,
+          vatRate: Number(expenseForm.vatRate) || 20,
+          paymentMethod: expenseForm.paymentMethod,
+          supplierName: expenseForm.supplierName.trim() || undefined,
+        }),
+      });
+      setExpenseForm((p) => ({ ...p, title: '', amount: '', supplierName: '' }));
+      await loadExtendedReports();
+      showToast('İşletme gideri kaydedildi');
+    } catch (err: any) {
+      showToast(err?.message || 'Gider eklenemedi', 'err');
+    }
+  };
+
+  const handleDeleteExpense = async (id: string) => {
+    try {
+      await apiJson(`/api/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await loadExtendedReports();
+      showToast('Gider kaydı silindi');
+    } catch (err: any) {
+      showToast(err?.message || 'Gider silinemedi', 'err');
+    }
+  };
+
+  const handleUpdateAnomaly = async (
+    id: string,
+    patch: { status?: 'open' | 'resolved' | 'dismissed'; frameSnapshotRef?: string }
+  ) => {
+    try {
+      await apiJson(`/api/security/anomalies/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      await loadExtendedReports();
+      showToast(
+        patch.frameSnapshotRef
+          ? 'Kamera görüntüsü güvenlik anomalisine eklendi'
+          : 'Anomali durumu güncellendi'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Anomali güncellenemedi', 'err');
+    }
+  };
 
   const todayStart = useMemo(() => {
     const d = new Date();
@@ -237,6 +378,10 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       ? `Satış Raporu & Fiş Geçmişi (${todaySales.length})`
       : activeTab === 'analytics'
       ? 'Ciro Raporu & Saatlik Analitik'
+      : activeTab === 'expenses'
+      ? 'Gider Takibi & Muhasebe İhracatı'
+      : activeTab === 'cashiers'
+      ? 'Kasiyer Performansı & Güvenlik Anomalileri'
       : `Gün Sonu Z-Raporu (Z No: ${currentZ.reportNumber})`;
 
   const sectorTheme = useMemo(
@@ -292,7 +437,15 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1">
+          <div
+            className={`grid gap-1 ${
+              showExpensesTab && showCashiersTab
+                ? 'grid-cols-2 sm:grid-cols-5'
+                : showExpensesTab || showCashiersTab
+                ? 'grid-cols-2 sm:grid-cols-4'
+                : 'grid-cols-3'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setActiveTab('history')}
@@ -326,6 +479,32 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             >
               Z RAPORU
             </button>
+            {showExpensesTab && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('expenses')}
+                className={`px-2 py-1.5 rounded-sm text-[11px] font-extrabold border cursor-pointer transition-all ${
+                  activeTab === 'expenses'
+                    ? 'bg-gradient-to-b from-[#0f766e] to-[#042f2e] text-white border-teal-950 shadow'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-400'
+                }`}
+              >
+                GİDER &amp; MUHASEBE
+              </button>
+            )}
+            {showCashiersTab && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('cashiers')}
+                className={`px-2 py-1.5 rounded-sm text-[11px] font-extrabold border cursor-pointer transition-all ${
+                  activeTab === 'cashiers'
+                    ? 'bg-gradient-to-b from-[#7c2d12] to-[#431407] text-white border-orange-950 shadow'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-400'
+                }`}
+              >
+                KASİYER &amp; GÜVENLİK
+              </button>
+            )}
           </div>
         </div>
 
@@ -766,6 +945,319 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             </div>
           </div>
         )}
+
+        {/* ================================================================= */}
+        {/* TAB 4: GİDERLER, ÖZET NAKİT AKIŞI & MUHASEBE İHRACATI (CSV / XML) */}
+        {/* ================================================================= */}
+        {activeTab === 'expenses' && showExpensesTab && (
+          <div className="space-y-3 text-xs">
+            {showRemoteSummary && remoteSummary && (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5">
+                  <div className="text-[10px] font-bold text-slate-500">TOPLAM CİRO</div>
+                  <div className="text-sm font-black text-emerald-700 tabular-nums">
+                    {formatTR(remoteSummary.totalRevenue || 0)} TL
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5">
+                  <div className="text-[10px] font-bold text-slate-500">TOPLAM GİDER</div>
+                  <div className="text-sm font-black text-red-700 tabular-nums">
+                    {formatTR(remoteSummary.totalExpenses || 0)} TL
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5">
+                  <div className="text-[10px] font-bold text-slate-500">NET NAKİT AKIŞI</div>
+                  <div className="text-sm font-black text-blue-900 tabular-nums">
+                    {formatTR(remoteSummary.netOperatingCashflow || 0)} TL
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5">
+                  <div className="text-[10px] font-bold text-slate-500">KRİTİK STOK</div>
+                  <div className="text-sm font-black text-amber-700 tabular-nums">
+                    {remoteSummary.lowStockProductsCount || 0} ürün
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5">
+                  <div className="text-[10px] font-bold text-slate-500">AÇIK ANOMALİ</div>
+                  <div className="text-sm font-black text-rose-700 tabular-nums">
+                    {remoteSummary.openAnomaliesCount || 0} olay
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showAccountingExport && (
+              <div className="bg-white border border-slate-400 rounded-sm p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-black text-slate-900">Ön Muhasebe &amp; Mali Müşavir İhracatı</div>
+                  <div className="text-[11px] text-slate-600">
+                    Logo, Mikro, Netsis ve Paraşüt uyumlu satış + gider kayıtlarını CSV veya XML olarak indirin.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingFormat !== null}
+                    onClick={() => handleDownloadAccountingExport('csv')}
+                    className="px-3 py-1.5 rounded-sm bg-[#0b238c] hover:bg-blue-900 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isExportingFormat === 'csv' ? 'İndiriliyor...' : 'CSV İndir'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingFormat !== null}
+                    onClick={() => handleDownloadAccountingExport('xml')}
+                    className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isExportingFormat === 'xml' ? 'İndiriliyor...' : 'XML İndir'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showExpensesSection && (
+              <>
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2">
+                  <div className="font-black text-slate-900">Yeni İşletme Gideri Ekle</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+                    <select
+                      value={expenseForm.category}
+                      onChange={(e) => setExpenseForm((p) => ({ ...p, category: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white font-bold"
+                    >
+                      <option value="Kira & Fatura">Kira &amp; Fatura</option>
+                      <option value="Mal Alımı">Mal Alımı</option>
+                      <option value="Personel">Personel</option>
+                      <option value="Lojistik & Kargo">Lojistik &amp; Kargo</option>
+                      <option value="Genel Gider">Genel Gider</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Gider Açıklaması"
+                      value={expenseForm.title}
+                      onChange={(e) => setExpenseForm((p) => ({ ...p, title: e.target.value }))}
+                      className="col-span-2 px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Tutar TL"
+                      value={expenseForm.amount}
+                      onChange={(e) => setExpenseForm((p) => ({ ...p, amount: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono font-bold"
+                    />
+                    <select
+                      value={expenseForm.paymentMethod}
+                      onChange={(e) => setExpenseForm((p) => ({ ...p, paymentMethod: e.target.value as any }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      <option value="cash">Nakit Kasa</option>
+                      <option value="bank">Banka / EFT</option>
+                      <option value="card">Kurumsal Kart</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleCreateExpense}
+                      className="px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white font-extrabold rounded-sm flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Gider Ekle</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-400 rounded-sm overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-900 text-white text-[10px] uppercase font-extrabold">
+                      <tr>
+                        <th className="py-2 px-2">Kategori</th>
+                        <th className="py-2 px-2">Açıklama</th>
+                        <th className="py-2 px-2">Ödeme</th>
+                        <th className="py-2 px-2">Tarih</th>
+                        <th className="py-2 px-2 text-right">Tutar</th>
+                        <th className="py-2 px-2 text-right">İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {expenses.map((ex) => (
+                        <tr key={ex.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-2 font-bold">{ex.category}</td>
+                          <td className="py-2 px-2">{ex.title}</td>
+                          <td className="py-2 px-2 uppercase text-[10px] font-mono">{ex.payment_method}</td>
+                          <td className="py-2 px-2 font-mono text-[11px]">{ex.expense_date || '-'}</td>
+                          <td className="py-2 px-2 text-right font-mono font-black text-red-700">
+                            {formatTR(Number(ex.amount || 0))} TL
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteExpense(ex.id)}
+                              className="p-1 text-red-700 hover:bg-red-50 rounded-sm cursor-pointer"
+                              title="Gideri Sil"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {expenses.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-500 font-bold">
+                            Henüz gider kaydı bulunmuyor
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 5: KASİYER PERFORMANSI & HIRSIZLIK / ANOMALİ İZLEME           */}
+        {/* ================================================================= */}
+        {activeTab === 'cashiers' && showCashiersTab && (
+          <div className="space-y-3 text-xs">
+            {showCashierPerf && (
+              <div className="bg-white border border-slate-400 rounded-sm overflow-hidden">
+                <div className="bg-slate-900 text-white px-3 py-2 font-extrabold flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-sky-300" />
+                  <span>KASİYER PERFORMANS &amp; İPTAL / İADE İSTATİSTİKLERİ</span>
+                </div>
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 border-b border-slate-300 text-[10px] uppercase font-extrabold text-slate-700">
+                    <tr>
+                      <th className="py-2 px-2">Kasiyer</th>
+                      <th className="py-2 px-2 text-right">Toplam Fiş</th>
+                      <th className="py-2 px-2 text-right">İptal / İade</th>
+                      <th className="py-2 px-2 text-right">Ortalama Sepet</th>
+                      <th className="py-2 px-2 text-right">Toplam İskonto</th>
+                      <th className="py-2 px-2 text-right">Net Ciro</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {cashierStats.map((c) => (
+                      <tr key={c.cashier} className="hover:bg-slate-50">
+                        <td className="py-2 px-2 font-bold">{c.cashier}</td>
+                        <td className="py-2 px-2 text-right font-mono">{c.completedCount}</td>
+                        <td className="py-2 px-2 text-right font-mono font-bold text-red-700">{c.refundVoidCount}</td>
+                        <td className="py-2 px-2 text-right font-mono">{formatTR(c.avgBasket || 0)} TL</td>
+                        <td className="py-2 px-2 text-right font-mono text-amber-700">
+                          {formatTR(c.totalDiscount || 0)} TL
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-black text-emerald-700">
+                          {formatTR(c.totalRevenue || 0)} TL
+                        </td>
+                      </tr>
+                    ))}
+                    {cashierStats.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500 font-bold">
+                          Kasiyer satış istatistiği henüz oluşmadı
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {showAnomalySection && (
+              <div className="bg-white border border-slate-400 rounded-sm overflow-hidden">
+                <div className="bg-rose-900 text-white px-3 py-2 font-extrabold flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-amber-300" />
+                  <span>GÜVENLİK ANOMALİLERİ (OLAĞANDIŞI İPTAL / ÇEKMECE / FİYAT UYARILARI)</span>
+                </div>
+                <div className="divide-y divide-slate-200">
+                  {anomalies.map((an) => (
+                    <div key={an.id} className="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {an.frame_snapshot_ref && (
+                          <img
+                            src={an.frame_snapshot_ref}
+                            alt="Anomali kamera karesi"
+                            className="w-16 h-12 object-cover rounded-sm border border-slate-400 flex-shrink-0 bg-slate-900"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`px-1.5 py-0.5 rounded-sm text-[9.5px] font-black uppercase ${
+                                an.severity === 'critical' || an.severity === 'high'
+                                  ? 'bg-red-100 text-red-900'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {an.severity}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-sm text-[9.5px] font-black uppercase ${
+                                an.status === 'resolved'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : an.status === 'dismissed'
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-rose-100 text-rose-900'
+                              }`}
+                            >
+                              {an.status || 'open'}
+                            </span>
+                            <span>{an.event_type}</span>
+                            {an.username && <span className="text-[10px] font-mono text-slate-500">({an.username})</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-600 mt-0.5 break-all">
+                            Tutar: {formatTR(Number(an.amount || 0))} TL • {an.details_json || ''}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                            {new Date(an.created_at).toLocaleString('tr-TR')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 flex-shrink-0 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setSnapshotAnomalyId(an.id)}
+                          className="px-2 py-1 rounded-sm bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Camera className="w-3 h-3" />
+                          <span>Kamera Eşleştir</span>
+                        </button>
+                        {an.status !== 'resolved' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAnomaly(an.id, { status: 'resolved' })}
+                            className="px-2 py-1 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Çözüldü</span>
+                          </button>
+                        )}
+                        {an.status !== 'dismissed' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAnomaly(an.id, { status: 'dismissed' })}
+                            className="px-2 py-1 rounded-sm bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Ban className="w-3 h-3" />
+                            <span>Yoksay</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {anomalies.length === 0 && (
+                    <div className="py-8 text-center text-slate-500 font-bold">
+                      Şüpheli kasa anomalisi kaydedilmedi
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Receipt Preview / Reprint Modal */}
@@ -773,6 +1265,17 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
         sale={selectedSaleForReceipt}
         isOpen={Boolean(selectedSaleForReceipt)}
         onClose={() => setSelectedSaleForReceipt(null)}
+      />
+
+      {/* Camera Snapshot Attachment for Security Anomalies */}
+      <CameraPhotoModal
+        isOpen={snapshotAnomalyId !== null}
+        onClose={() => setSnapshotAnomalyId(null)}
+        onCaptured={async (dataUrl) => {
+          const id = snapshotAnomalyId;
+          setSnapshotAnomalyId(null);
+          if (id) await handleUpdateAnomaly(id, { frameSnapshotRef: dataUrl });
+        }}
       />
     </div>
   );

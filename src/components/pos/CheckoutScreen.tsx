@@ -17,26 +17,43 @@ import { storageService } from '../../services/storageService';
 import { audioService } from '../../services/audioService';
 import { apiFetch, getAuthToken } from '../../services/apiClient';
 import { assistantEventBus } from '../../services/assistantEventBus';
-import { getSectorDefinition, SECTOR_MAP } from '../../shared/sectorRegistry';
+import {
+  filterProductsForSectors,
+  getSectorDefinition,
+  SECTOR_MAP,
+  isPhoneStoreSector,
+} from '../../shared/sectorRegistry';
 import { getSectorTheme } from '../../shared/sectorThemes';
 import { getSectorUxProfile } from '../../shared/sectorUxProfiles';
+import { AppLang, translate } from '../../shared/i18n';
+import { attachUniversalHidScannerListener, subscribeSerialScans } from '../../services/universalScanner';
 import { SectorCheckoutTools } from './SectorCheckoutTools';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptModal } from './ReceiptModal';
 import { QuickPluModal } from './QuickPluModal';
 import { CashMovementModal } from './CashMovementModal';
 import { CustomerSelectModal } from './CustomerSelectModal';
+import { CameraBarcodeModal } from '../hardware/CameraBarcodeModal';
+import { CustomerDisplayScreen, publishCustomerDisplayState } from './CustomerDisplayScreen';
 import {
   Trash2,
   Plus,
   Minus,
   ShoppingBag,
+  ShoppingCart,
   UserCheck,
   Search,
   CheckCircle2,
   AlertTriangle,
   Cpu,
   X,
+  Camera,
+  Mic,
+  MicOff,
+  Sparkles,
+  ArrowRight,
+  Monitor,
+  Copy,
 } from 'lucide-react';
 
 import {
@@ -58,6 +75,9 @@ export interface CheckoutScreenProps {
   currentUser?: AuthUser | null;
   onOfflineQueueChange?: (count: number) => void;
   onSalesUpdated?: () => void;
+  onNavigateToAddProductWithBarcode?: (barcode: string) => void;
+  easyMode?: boolean;
+  lang?: AppLang;
 }
 
 export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
@@ -71,12 +91,30 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
   currentUser,
   onOfflineQueueChange,
   onSalesUpdated,
+  onNavigateToAddProductWithBarcode,
+  easyMode = false,
+  lang = 'tr',
 }) => {
   // Products, Sales & Carts State
   const [internalProducts, setInternalProducts] = useState<Product[]>(() =>
-    storageService.getProducts()
+    storageService.getProducts(businessProfile?.primarySector)
   );
-  const products = externalProducts ?? internalProducts;
+  const rawProducts = externalProducts ?? internalProducts;
+  const products = useMemo(
+    () =>
+      filterProductsForSectors(
+        rawProducts,
+        businessProfile?.primarySector,
+        businessProfile?.secondarySectors,
+        businessProfile?.hybridMode
+      ),
+    [
+      rawProducts,
+      businessProfile?.primarySector,
+      businessProfile?.secondarySectors,
+      businessProfile?.hybridMode,
+    ]
+  );
   const setProducts = (next: Product[]) => {
     if (onProductsChange) onProductsChange(next);
     else setInternalProducts(next);
@@ -142,21 +180,56 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [paymentInitialMethod, setPaymentInitialMethod] = useState<'cash' | 'card' | 'credit'>('cash');
   const [lastSale, setLastSale] = useState<Sale | null>(() => storageService.getSales()[0] || null);
+  const [lastDigitalReceiptToken, setLastDigitalReceiptToken] = useState<string | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [isQuickPluOpen, setIsQuickPluOpen] = useState(false);
   const [isCashMovementOpen, setIsCashMovementOpen] = useState(false);
   const [isCustomerSelectOpen, setIsCustomerSelectOpen] = useState(false);
+  const [isCameraScanOpen, setIsCameraScanOpen] = useState(false);
+  const [isCustomerDisplayModalOpen, setIsCustomerDisplayModalOpen] = useState(false);
+  const [lastDisplaySaleMeta, setLastDisplaySaleMeta] = useState<{
+    receiptNo: string;
+    paidAmount: number;
+    changeDue: number;
+    completedAt: number;
+  } | null>(null);
+  const [lastScannedItemInfo, setLastScannedItemInfo] = useState<{
+    name: string;
+    price: number;
+  } | null>(null);
+  const [unknownScannedBarcode, setUnknownScannedBarcode] = useState<string | null>(null);
 
-  // Serial/IMEI prompt modal state (zero fabricated serials)
+  // Voice AI Checkout State
+  const [voiceCommand, setVoiceCommand] = useState('');
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const [isVoiceLoading, setIsVoiceLoading] = useState(false);
+  const [voiceResult, setVoiceResult] = useState<any | null>(null);
+  const [voiceAmbiguousChoices, setVoiceAmbiguousChoices] = useState<Record<number, string>>({});
+  const speechRecRef = useRef<any>(null);
+
+  // Serial/IMEI & Variant prompt modal states (zero fabricated serials)
   const [pendingSerialProduct, setPendingSerialProduct] = useState<{
     product: Product;
     quantity: number;
     isWeighed: boolean;
   } | null>(null);
+  const [pendingVariantProduct, setPendingVariantProduct] = useState<{
+    product: Product;
+    quantity: number;
+    isWeighed: boolean;
+    variants: string[];
+  } | null>(null);
   const [serialInput, setSerialInput] = useState('');
   const [availableSerials, setAvailableSerials] = useState<{ id: string; serial_or_imei: string; status: string }[]>([]);
 
-  // Sector-driven scale visibility (hidden in non-scale sectors unless toggled)
+  // Sector-driven scale visibility & 30-module feature flags
+  const featureFlags = businessProfile?.featureFlags;
+  const showCustomerDisplay = featureFlags?.customerDisplay !== false;
+  const showHoldCart = featureFlags?.holdCart !== false;
+  const showRefundExchange = featureFlags?.refundExchange !== false;
+  const showCreditCari = featureFlags?.creditCari !== false;
+  const anomalyTrackingEnabled = featureFlags?.anomalyDetection !== false;
+
   const primarySectorDef = getSectorDefinition(businessProfile?.primarySector || 'market');
   const secondaryScaleEnabled = (businessProfile?.secondarySectors || []).some(
     (sk) => SECTOR_MAP[sk]?.hasScale
@@ -166,7 +239,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     secondaryScaleEnabled ||
     businessProfile?.setupAnswers?.usesScale === true;
   const [showScaleOverride, setShowScaleOverride] = useState<boolean>(false);
-  const isScaleVisible = sectorHasScale || showScaleOverride;
+  const isScaleVisible = (featureFlags?.scaleSupport !== false) && (sectorHasScale || showScaleOverride);
   const sectorTheme = useMemo(
     () => getSectorTheme(businessProfile?.primarySector || 'market'),
     [businessProfile?.primarySector]
@@ -198,10 +271,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
       .catch(() => {});
   }, [currentUser?.id]);
 
-  // Scanner burst refs
-  const barcodeBufferRef = useRef<string>('');
-  const lastKeyTimeRef = useRef<number>(0);
+  // Scanner & Search Refs
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const processBarcodeRef = useRef<(code: string) => void>(() => {});
 
   // Subscribe to live scale
   useEffect(() => {
@@ -218,6 +290,58 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
 
   const activeCart = carts.find((c) => c.id === activeCartId) || carts[0];
   const cartCalculation = calculateCart(activeCart.items);
+
+  const nextInvoiceNo = sales.length + 1;
+
+  // Live Customer Display Broadcast (Second screen / /customer-display route)
+  useEffect(() => {
+    if (!showCustomerDisplay) return;
+    const isRecentCompletion =
+      activeCart.items.length === 0 &&
+      lastDisplaySaleMeta &&
+      Date.now() - lastDisplaySaleMeta.completedAt < 25000;
+
+    publishCustomerDisplayState({
+      businessName: businessProfile?.businessName || 'TG YAZAR KASA POS',
+      receiptNo: isRecentCompletion
+        ? lastDisplaySaleMeta!.receiptNo
+        : `F-${String(nextInvoiceNo).padStart(4, '0')}`,
+      customerName: selectedCustomer?.name,
+      items: activeCart.items.map((i) => ({
+        id: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        unit: i.unit,
+        unitPrice: i.unitPrice,
+        total: i.total,
+      })),
+      subtotal: cartCalculation.subtotal,
+      discountTotal: cartCalculation.discountTotal,
+      grandTotal: isRecentCompletion ? 0 : cartCalculation.grandTotal,
+      lastScannedName: lastScannedItemInfo?.name,
+      lastScannedPrice: lastScannedItemInfo?.price,
+      status:
+        activeCart.items.length > 0
+          ? 'active'
+          : isRecentCompletion
+          ? 'completed'
+          : 'idle',
+      paidAmount: isRecentCompletion ? lastDisplaySaleMeta!.paidAmount : undefined,
+      changeDue: isRecentCompletion ? lastDisplaySaleMeta!.changeDue : undefined,
+      updatedAt: Date.now(),
+    });
+  }, [
+    showCustomerDisplay,
+    businessProfile?.businessName,
+    nextInvoiceNo,
+    selectedCustomer?.name,
+    activeCart.items,
+    cartCalculation.subtotal,
+    cartCalculation.discountTotal,
+    cartCalculation.grandTotal,
+    lastScannedItemInfo,
+    lastDisplaySaleMeta,
+  ]);
 
   // Compute daily ciro for green bottom-left badge
   const todaySummary = useMemo(() => {
@@ -243,8 +367,6 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           }),
     };
   }, [sales, now]);
-
-  const nextInvoiceNo = sales.length + 1;
 
   useEffect(() => {
     onMetaChange?.({
@@ -273,11 +395,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     if (!onAddProductRef) return;
     onAddProductRef.current = (p: Product) => {
       const weightToAdd = p.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1;
-      if (p.hasSerialImei && !isRefundMode) {
-        promptSerialForProduct(p, 1, false);
-        return;
-      }
-      addProductToCart(p, weightToAdd, p.isWeighable);
+      addOrPromptProductToCart(p, weightToAdd, p.isWeighable);
     };
   });
 
@@ -341,6 +459,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
         else if (isQuickPluOpen) setIsQuickPluOpen(false);
         else if (isCashMovementOpen) setIsCashMovementOpen(false);
         else if (isCustomerSelectOpen) setIsCustomerSelectOpen(false);
+        else if (isCameraScanOpen) setIsCameraScanOpen(false);
+        else if (pendingVariantProduct) setPendingVariantProduct(null);
+        else if (voiceResult) setVoiceResult(null);
         return;
       }
       if (e.key === ' ' && !isInputFocused && activeCart.items.length > 0 && !isPaymentOpen) {
@@ -348,22 +469,6 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
         setPaymentInitialMethod(activePayMode);
         setIsPaymentOpen(true);
         return;
-      }
-
-      // Barcode Scanner Catching
-      const tNow = Date.now();
-      const timeDiff = tNow - lastKeyTimeRef.current;
-      lastKeyTimeRef.current = tNow;
-
-      if (e.key === 'Enter') {
-        if (barcodeBufferRef.current.length >= 3 && !isInputFocused) {
-          e.preventDefault();
-          processScannedBarcode(barcodeBufferRef.current);
-          barcodeBufferRef.current = '';
-        }
-      } else if (e.key.length === 1 && !isInputFocused) {
-        if (timeDiff > 80) barcodeBufferRef.current = '';
-        barcodeBufferRef.current += e.key;
       }
     };
 
@@ -377,7 +482,27 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     isQuickPluOpen,
     isCashMovementOpen,
     isCustomerSelectOpen,
+    isCameraScanOpen,
+    pendingVariantProduct,
+    voiceResult,
   ]);
+
+  // Universal Hardware Barcode Listener (USB HID burst + RS-232 COM Serial + Bluetooth)
+  useEffect(() => {
+    const detachHid = attachUniversalHidScannerListener({
+      allowInsideInputs: true,
+      onScan: (evt) => {
+        processBarcodeRef.current(evt.code);
+      },
+    });
+    const detachSerial = subscribeSerialScans((evt) => {
+      processBarcodeRef.current(evt.code);
+    });
+    return () => {
+      detachHid();
+      detachSerial();
+    };
+  }, []);
 
   // Process barcode / search input
   const processScannedBarcode = (raw: string) => {
@@ -389,6 +514,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     if (parsed.isScaleBarcode && parsed.scaleData) {
       const foundProduct = products.find((p) => p.pluCode === parsed.scaleData?.pluCode);
       if (foundProduct) {
+        setUnknownScannedBarcode(null);
         if (parsed.scaleData.type === 'weight' && parsed.scaleData.value > 0) {
           addProductToCart(foundProduct, parsed.scaleData.value, true);
           audioService.beepBarcode();
@@ -410,16 +536,11 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     );
 
     if (foundByBarcodeOrPlu) {
-      if (foundByBarcodeOrPlu.hasSerialImei && !isRefundMode) {
-        promptSerialForProduct(foundByBarcodeOrPlu, 1, false);
-        audioService.beepBarcode();
-        setSearchQuery('');
-        return;
-      }
+      setUnknownScannedBarcode(null);
       const qtyToAdd =
         parsedMiktar ||
         (foundByBarcodeOrPlu.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1);
-      addProductToCart(foundByBarcodeOrPlu, qtyToAdd, foundByBarcodeOrPlu.isWeighable);
+      addOrPromptProductToCart(foundByBarcodeOrPlu, qtyToAdd, foundByBarcodeOrPlu.isWeighable);
       setMiktarBuffer('');
       audioService.beepBarcode();
       setSearchQuery('');
@@ -432,15 +553,123 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     );
     if (nameMatches.length === 1) {
       const prod = nameMatches[0];
+      setUnknownScannedBarcode(null);
       const qtyToAdd =
         parsedMiktar || (prod.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1);
-      addProductToCart(prod, qtyToAdd, prod.isWeighable);
+      addOrPromptProductToCart(prod, qtyToAdd, prod.isWeighable);
       setMiktarBuffer('');
       audioService.beepBarcode();
       setSearchQuery('');
     } else if (nameMatches.length === 0) {
       audioService.beepError();
-      showToast(`Ürün bulunamadı: ${trimmed}`, 'err');
+      setUnknownScannedBarcode(trimmed);
+      setSearchQuery('');
+      showToast(`${translate(lang, 'unknown_barcode_title')}: ${trimmed}`, 'err');
+    }
+  };
+
+  processBarcodeRef.current = processScannedBarcode;
+
+  // Voice AI Checkout Handler
+  const handleRunVoiceCheckout = async (commandOverride?: string) => {
+    const cmd = (commandOverride ?? voiceCommand).trim();
+    if (!cmd) return;
+    setIsVoiceLoading(true);
+    try {
+      const resp = await apiFetch('/api/ai/voice-checkout', {
+        method: 'POST',
+        body: JSON.stringify({
+          command: cmd,
+          sectorKey: businessProfile?.primarySector,
+          useAiFallback: true,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'Sesli komut işlenemedi');
+
+      const defaults: Record<number, string> = {};
+      (data.ambiguousItems || []).forEach((amb: any, idx: number) => {
+        if (amb.candidates?.[0]?.productId) defaults[idx] = amb.candidates[0].productId;
+      });
+      setVoiceAmbiguousChoices(defaults);
+      setVoiceResult(data);
+    } catch (err: any) {
+      showToast(err?.message || 'Sesli AI hesaplama hatası', 'err');
+    } finally {
+      setIsVoiceLoading(false);
+    }
+  };
+
+  const handleToggleVoiceMic = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('Tarayıcı ses tanıma desteklemiyor; komutu yazarak kullanabilirsiniz.', 'err');
+      return;
+    }
+    if (isVoiceListening && speechRecRef.current) {
+      speechRecRef.current.stop();
+      setIsVoiceListening(false);
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = lang === 'en' ? 'en-US' : 'tr-TR';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.onresult = (event: any) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      setVoiceCommand(transcript.trim());
+      if (event.results[event.results.length - 1]?.isFinal) {
+        setIsVoiceListening(false);
+        handleRunVoiceCheckout(transcript.trim());
+      }
+    };
+    rec.onerror = (ev: any) => {
+      setIsVoiceListening(false);
+      const code = ev?.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        showToast('Mikrofon izni reddedildi; komutu yazarak kullanabilirsiniz.', 'err');
+      } else if (code && code !== 'aborted') {
+        showToast('Ses algılanamadı; lütfen tekrar deneyin veya yazarak girin.', 'err');
+      }
+    };
+    rec.onend = () => setIsVoiceListening(false);
+    speechRecRef.current = rec;
+    setIsVoiceListening(true);
+    rec.start();
+  };
+
+  const handleConfirmVoiceCheckout = (openPaymentAfter: boolean = false) => {
+    if (!voiceResult) return;
+    let addedCount = 0;
+    (voiceResult.matchedLines || []).forEach((line: any) => {
+      const prod = products.find((p) => p.id === line.productId);
+      if (prod && line.quantity > 0) {
+        addProductToCart(prod, Number(line.quantity), prod.isWeighable, undefined, true);
+        addedCount++;
+      }
+    });
+    (voiceResult.ambiguousItems || []).forEach((amb: any, idx: number) => {
+      const chosenId = voiceAmbiguousChoices[idx];
+      const prod = products.find((p) => p.id === chosenId);
+      if (prod && amb.quantity > 0) {
+        addProductToCart(prod, Number(amb.quantity), prod.isWeighable, undefined, true);
+        addedCount++;
+      }
+    });
+    setVoiceResult(null);
+    setVoiceCommand('');
+    if (addedCount > 0) {
+      audioService.beepBarcode();
+      showToast(`${addedCount} kalem ürün sesli komuttan sepete eklendi`, 'ok');
+      if (openPaymentAfter) {
+        setPaymentInitialMethod(activePayMode);
+        setIsPaymentOpen(true);
+      }
+    } else {
+      showToast('Sepete eklenecek eşleşen ürün seçilmedi', 'err');
     }
   };
 
@@ -460,22 +689,69 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     }
   };
 
+  const getProductVariants = (product: Product): string[] => {
+    if (featureFlags?.productVariants === false) return [];
+    const raw = String(product.attributes?.variants || '').trim();
+    if (!raw) return [];
+    return Array.from(
+      new Set(
+        raw
+          .split(/[,|;]+/)
+          .map((v) => v.trim())
+          .filter(Boolean)
+      )
+    );
+  };
+
+  const addOrPromptProductToCart = (
+    product: Product,
+    quantity: number = 1,
+    isWeighed: boolean = false,
+    ignoreMiktarBuffer: boolean = false
+  ) => {
+    if (product.hasSerialImei && !isRefundMode) {
+      promptSerialForProduct(product, quantity, isWeighed);
+      return;
+    }
+    const variants = getProductVariants(product);
+    if (variants.length >= 2) {
+      setPendingVariantProduct({ product, quantity, isWeighed, variants });
+      return;
+    }
+    addProductToCart(product, quantity, isWeighed, undefined, ignoreMiktarBuffer, variants[0]);
+  };
+
   const addProductToCart = (
     product: Product,
     quantity: number = 1,
     isWeighed: boolean = false,
-    serialOrImei?: string
+    serialOrImei?: string,
+    ignoreMiktarBuffer: boolean = false,
+    variantLabel?: string
   ) => {
     audioService.clickKey();
-    const effectiveQty = serialOrImei ? 1 : parsedMiktar !== null ? parsedMiktar : quantity;
-    setMiktarBuffer('');
+    setLastScannedItemInfo({
+      name: variantLabel ? `${product.name} [${variantLabel}]` : product.name,
+      price: product.price,
+    });
+    const effectiveQty = serialOrImei
+      ? 1
+      : !ignoreMiktarBuffer && parsedMiktar !== null
+      ? parsedMiktar
+      : quantity;
+    if (!ignoreMiktarBuffer) setMiktarBuffer('');
 
     setCarts((prevCarts) =>
       prevCarts.map((c) => {
         if (c.id !== activeCart.id) return c;
 
         if (!product.isWeighable && !isRefundMode && !serialOrImei) {
-          const existing = c.items.find((item) => item.productId === product.id && !item.serialOrImei);
+          const existing = c.items.find(
+            (item) =>
+              item.productId === product.id &&
+              !item.serialOrImei &&
+              (item.variantLabel || '') === (variantLabel || '')
+          );
           if (existing) {
             const newQty = Number((existing.quantity + effectiveQty).toFixed(3));
             const updatedItems = c.items.map((item) =>
@@ -493,6 +769,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
         }
 
         const effectivePrice = isRefundMode ? -Math.abs(product.price) : product.price;
+        const baseName = variantLabel ? `${product.name} [${variantLabel}]` : product.name;
 
         const newItem: CartItem = {
           id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -500,11 +777,12 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           barcode: product.barcode,
           pluCode: product.pluCode,
           serialOrImei: serialOrImei || undefined,
+          variantLabel: variantLabel || undefined,
           name: isRefundMode
-            ? `[İADE] ${product.name}`
+            ? `[İADE] ${baseName}`
             : serialOrImei
-            ? `${product.name} [SN:${serialOrImei}]`
-            : product.name,
+            ? `${baseName} [SN:${serialOrImei}]`
+            : baseName,
           unit: product.unit,
           unitPrice: effectivePrice,
           quantity: Number(effectiveQty.toFixed(3)),
@@ -545,8 +823,43 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     );
   };
 
+  const recordSecurityAnomaly = (
+    eventType: string,
+    amount: number,
+    details: Record<string, any>
+  ) => {
+    if (!anomalyTrackingEnabled || !getAuthToken()) return;
+    let frameSnapshotRef: string | undefined;
+    try {
+      const activeVideo = document.querySelector('video') as HTMLVideoElement | null;
+      if (activeVideo && activeVideo.videoWidth > 0 && activeVideo.videoHeight > 0) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = Math.round((activeVideo.videoHeight / activeVideo.videoWidth) * 320) || 180;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(activeVideo, 0, 0, canvas.width, canvas.height);
+          frameSnapshotRef = canvas.toDataURL('image/jpeg', 0.65);
+        }
+      }
+    } catch {
+      // camera capture optional
+    }
+    apiFetch('/api/security/anomalies', {
+      method: 'POST',
+      body: JSON.stringify({ eventType, amount, details, frameSnapshotRef }),
+    }).catch(() => {});
+  };
+
   const removeItem = (itemId: string) => {
     audioService.beepError();
+    const target = activeCart.items.find((i) => i.id === itemId);
+    if (target) {
+      recordSecurityAnomaly('cart_item_void', Number(target.total || 0), {
+        itemName: target.name,
+        quantity: target.quantity,
+      });
+    }
     setCarts((prev) =>
       prev.map((c) => {
         if (c.id !== activeCart.id) return c;
@@ -559,6 +872,10 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
   const handleClearCart = () => {
     if (activeCart.items.length === 0) return;
     audioService.beepError();
+    const clearedTotal = activeCart.items.reduce((acc, i) => acc + Number(i.total || 0), 0);
+    recordSecurityAnomaly('cart_clear_void', clearedTotal, {
+      itemCount: activeCart.items.length,
+    });
     setCarts((prev) =>
       prev.map((c) => (c.id === activeCart.id ? { ...c, items: [] } : c))
     );
@@ -666,6 +983,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           if (data?.sale) {
             sale = { ...data.sale, syncStatus: 'synced' };
           }
+          setLastDigitalReceiptToken(data?.digitalReceiptToken || null);
         } else {
           const errJson = await resp.json().catch(() => ({}));
           if (resp.status === 403) {
@@ -731,13 +1049,19 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
 
     setIsPaymentOpen(false);
     setLastSale(sale);
+    setLastDisplaySaleMeta({
+      receiptNo: sale.receiptNo,
+      paidAmount: cashTendered > 0 ? cashTendered : sale.grandTotal,
+      changeDue,
+      completedAt: Date.now(),
+    });
     setSelectedCustomer(null);
     setSelectedItemId(null);
     setIsRefundMode(false);
     setMiktarBuffer('');
 
     const soldIds = new Set(activeCart.items.map((i) => i.productId));
-    const lowStockSoldItem = updatedProducts.find(
+    const lowStockSoldItems = updatedProducts.filter(
       (p) => soldIds.has(p.id) && p.stock <= (p.minStockAlert ?? 5)
     );
     assistantEventBus.emitEvent({
@@ -745,15 +1069,15 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
       receiptNo: sale.receiptNo,
       total: sale.grandTotal,
     });
-    if (lowStockSoldItem) {
+    lowStockSoldItems.forEach((lowProd, idx) => {
       window.setTimeout(() => {
         assistantEventBus.emitEvent({
           type: 'low_stock',
-          productName: lowStockSoldItem.name,
-          remaining: lowStockSoldItem.stock,
+          productName: lowProd.name,
+          remaining: lowProd.stock,
         });
-      }, 3200);
-    }
+      }, 3200 + idx * 2400);
+    });
 
     if (openReceiptAfter) {
       setIsReceiptOpen(true);
@@ -802,6 +1126,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
   // Bottom bar Open Drawer (KASA AÇ)
   const handleKickDrawer = () => {
     hardwareManager.openCashDrawer();
+    recordSecurityAnomaly('manual_drawer_open', 0, {
+      cartItemCount: activeCart.items.length,
+    });
     showToast('Para çekmecesi açıldı', 'ok');
   };
 
@@ -1130,47 +1457,57 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             onApplyCutQuantity={handleApplyCutQuantity}
             onApplyCartDiscountPercent={handleApplyCartDiscountPercent}
             onQuickSearchChange={(q) => setSearchQuery(q)}
+            allowCampaignDiscounts={featureFlags?.campaigns !== false}
           />
 
           {/* TOP SUB-GRID: Full Classic Numpad Mode OR Sleek Compact Bar */}
           {showNumpad ? (
-            <div className="grid grid-cols-12 gap-1 flex-shrink-0">
+            <div className="grid grid-cols-12 gap-1.5 flex-shrink-0">
               {/* Left Half of Top Area (6 cols) */}
-              <div className="col-span-7 sm:col-span-6 flex flex-col gap-1">
-                {/* Sector-Styled Total Display Box with Top-Right Badge */}
+              <div className="col-span-7 sm:col-span-6 flex flex-col gap-1.5">
+                {/* Emerald Total Display Box */}
                 <div
                   style={{
                     backgroundColor: sectorTheme.totalBoxBg,
                     borderColor: sectorTheme.totalBoxBorder,
                   }}
-                  className="relative border rounded-sm px-2.5 py-2 flex items-center justify-center min-h-[70px] shadow-inner"
+                  className="relative border rounded-lg px-3 py-2.5 flex flex-col justify-center min-h-[76px] shadow-[inset_0_1px_0_rgba(16,185,129,0.2)]"
                 >
-                  <span
-                    className={`absolute top-1 right-1.5 text-[11px] font-black tracking-wide ${
-                      isRefundMode
-                        ? 'text-sky-700'
-                        : activePayMode === 'card'
-                        ? 'text-amber-800'
-                        : 'text-[#8b0000]'
-                    }`}
-                  >
-                    {paymentBadgeLabel}
-                  </span>
-                  {selectedCustomer && (
-                    <span className="absolute top-1 left-1.5 text-[10px] font-bold text-slate-600 truncate max-w-[110px]">
-                      {selectedCustomer.name}
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+                      ÖDENECEK TOPLAM
                     </span>
-                  )}
-                  <div
-                    style={{ color: sectorTheme.totalTextColor }}
-                    className="text-3xl sm:text-4xl lg:text-[40px] font-black tabular-nums tracking-tight leading-none"
-                  >
-                    {formatTR(cartCalculation.grandTotal)}
+                    <span
+                      className={`text-[10px] font-black tracking-wide px-1.5 py-0.5 rounded-sm border ${
+                        isRefundMode
+                          ? 'bg-sky-950/80 border-sky-400/50 text-sky-300'
+                          : activePayMode === 'card'
+                          ? 'bg-amber-950/80 border-amber-400/50 text-amber-300'
+                          : 'bg-emerald-950/80 border-emerald-400/50 text-emerald-300'
+                      }`}
+                    >
+                      {paymentBadgeLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    {selectedCustomer ? (
+                      <span className="text-[10.5px] font-bold text-slate-300 truncate max-w-[110px]">
+                        {selectedCustomer.name}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    <div
+                      style={{ color: sectorTheme.totalTextColor }}
+                      className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight leading-none text-right"
+                    >
+                      {formatTR(cartCalculation.grandTotal)} <span className="text-lg sm:text-xl font-extrabold">TL</span>
+                    </div>
                   </div>
                 </div>
 
                 {/* Miktar & Dynamic Kilogram Side-by-Side Boxes */}
-                <div className={`grid gap-1 ${isScaleVisible ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <div className={`grid gap-1.5 ${isScaleVisible ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   {/* Miktar Box */}
                   <button
                     type="button"
@@ -1178,13 +1515,13 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       setNumpadTarget('miktar');
                       audioService.clickKey();
                     }}
-                    className={`flex flex-col rounded-sm overflow-hidden border text-center cursor-pointer transition-all ${
+                    className={`flex flex-col rounded-md overflow-hidden border text-center cursor-pointer transition-all ${
                       numpadTarget === 'miktar'
-                        ? 'border-blue-700 ring-2 ring-blue-500/60'
-                        : 'border-slate-400'
+                        ? 'border-sky-400 ring-2 ring-sky-400/50'
+                        : 'border-[#163c78]'
                     }`}
                   >
-                    <div className="bg-gradient-to-b from-[#1e88e5] to-[#115293] text-white text-[11px] font-bold py-0.5 leading-tight flex items-center justify-between px-2">
+                    <div className="bg-gradient-to-b from-[#0f3470] to-[#081f47] text-sky-100 text-[11px] font-bold py-0.5 leading-tight flex items-center justify-between px-2 border-b border-[#184384]">
                       <span>Miktar</span>
                       {!sectorHasScale && (
                         <span
@@ -1192,19 +1529,19 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                             e.stopPropagation();
                             setShowScaleOverride((s) => !s);
                           }}
-                          className="text-[9px] bg-black/25 hover:bg-black/40 px-1.5 rounded cursor-pointer"
+                          className="text-[9px] bg-[#040e21] hover:bg-[#0d2754] border border-[#1a4991] px-1.5 rounded cursor-pointer text-sky-300"
                           title="Terazi kutusunu aç/kapat"
                         >
                           {showScaleOverride ? 'Terazi Gizle' : '+ Terazi'}
                         </span>
                       )}
                     </div>
-                    <div className="bg-[#f3f4f6] text-slate-950 font-black text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
+                    <div className="bg-[#051024] text-white font-black font-mono text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
                       {miktarBuffer || '0'}
                     </div>
                   </button>
 
-                  {/* Kilogram Box (Shown automatically for weighable sectors or when toggled) */}
+                  {/* Kilogram Box */}
                   {isScaleVisible && (
                     <button
                       type="button"
@@ -1213,19 +1550,19 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                         audioService.clickKey();
                       }}
                       title="Terazi ağırlığı (Dokunarak tuş takımından manuel KG girebilirsiniz)"
-                      className={`flex flex-col rounded-sm overflow-hidden border text-center cursor-pointer transition-all ${
+                      className={`flex flex-col rounded-md overflow-hidden border text-center cursor-pointer transition-all ${
                         numpadTarget === 'kilogram'
-                          ? 'border-orange-500 ring-2 ring-orange-500/60'
-                          : 'border-slate-700'
+                          ? 'border-emerald-400 ring-2 ring-emerald-400/50'
+                          : 'border-[#163c78]'
                       }`}
                     >
-                      <div className="bg-gradient-to-b from-[#fb923c] to-[#c2410c] text-white text-[11px] font-bold py-0.5 leading-tight flex items-center justify-center gap-1">
+                      <div className="bg-gradient-to-b from-[#0b4f3a] to-[#052e22] text-emerald-100 text-[11px] font-bold py-0.5 leading-tight flex items-center justify-center gap-1 border-b border-emerald-700/60">
                         <span>Kilogram</span>
                         {scaleState.isStable && (
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" title="Terazi Sabit" />
                         )}
                       </div>
-                      <div className="bg-[#090d0a] text-[#22c55e] font-black text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
+                      <div className="bg-[#031814] text-[#22c55e] font-black font-mono text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
                         {kilogramBuffer
                           ? kilogramBuffer
                           : effectiveWeightKg === 0
@@ -1236,7 +1573,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                   )}
                 </div>
 
-                {/* Barcode Input + BUL Button */}
+                {/* Barcode Input + Camera + BUL Button */}
                 <div className="flex items-stretch gap-1">
                   <input
                     ref={searchInputRef}
@@ -1250,18 +1587,26 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       }
                     }}
                     placeholder={sectorUx.searchPlaceholder}
-                    className={`flex-1 min-w-0 bg-white border px-2 py-1.5 text-xs sm:text-sm font-semibold text-slate-900 placeholder-slate-400 rounded-sm focus:outline-none ${
+                    className={`flex-1 min-w-0 bg-[#040e21] border px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-slate-100 placeholder-slate-400 rounded-md focus:outline-none ${
                       numpadTarget === 'barcode'
-                        ? 'border-blue-600 ring-1 ring-blue-500'
-                        : 'border-slate-400'
+                        ? 'border-sky-400 ring-1 ring-sky-400/50'
+                        : 'border-[#184384]'
                     }`}
                   />
                   <button
                     type="button"
-                    onClick={() => processScannedBarcode(searchQuery)}
-                    className="px-3.5 py-1.5 rounded-sm bg-gradient-to-b from-[#4a0404] to-[#1a0101] hover:from-[#6b0707] hover:to-[#2b0202] active:scale-95 text-white font-bold text-xs border border-[#7f1d1d] shadow cursor-pointer"
+                    onClick={() => setIsCameraScanOpen(true)}
+                    title={translate(lang, 'camera_scan')}
+                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-sky-300 font-bold text-xs border border-[#1a4991] shadow cursor-pointer flex items-center justify-center"
                   >
-                    BUL
+                    <Camera className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => processScannedBarcode(searchQuery)}
+                    className="px-3 py-1.5 rounded-md bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-110 active:scale-95 text-white font-bold text-xs border border-sky-400/50 shadow cursor-pointer"
+                  >
+                    {translate(lang, 'find_btn')}
                   </button>
                 </div>
               </div>
@@ -1273,7 +1618,11 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                     key={key}
                     type="button"
                     onClick={() => handleNumpadPress(key)}
-                    className="rounded bg-gradient-to-b from-[#0b279c] to-[#040f4d] hover:from-[#1638c4] hover:to-[#081b75] active:scale-[0.96] text-white font-bold text-base sm:text-lg border border-[#1d4ed8]/60 shadow-sm flex items-center justify-center cursor-pointer transition-transform"
+                    className={`rounded-md active:scale-[0.96] font-bold text-base sm:text-lg border shadow-sm flex items-center justify-center cursor-pointer transition-all ${
+                      key === 'SİL'
+                        ? 'bg-gradient-to-b from-[#7f1d1d] to-[#450a0a] hover:brightness-115 text-rose-100 border-rose-500/40'
+                        : 'bg-gradient-to-b from-[#0d2754] to-[#06132b] hover:from-[#133775] hover:to-[#091d42] text-white border-[#1b4a91]'
+                    }`}
                   >
                     {key}
                   </button>
@@ -1282,30 +1631,30 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             </div>
           ) : (
             /* Sleek Compact Header for Boutique Showcase, Hospitality Tables & Live Scale Counters */
-            <div className="space-y-1 flex-shrink-0">
-              <div className="grid grid-cols-12 gap-1 items-stretch">
+            <div className="space-y-1.5 flex-shrink-0">
+              <div className="grid grid-cols-12 gap-1.5 items-stretch">
                 <div
                   style={{
                     backgroundColor: sectorTheme.totalBoxBg,
                     borderColor: sectorTheme.totalBoxBorder,
                   }}
-                  className="col-span-6 relative border rounded-sm px-2.5 py-1.5 flex items-center justify-between shadow-inner"
+                  className="col-span-6 relative border rounded-lg px-3 py-2 flex items-center justify-between shadow-inner"
                 >
                   <div className="min-w-0">
-                    <div className="text-[10px] font-black tracking-wide uppercase opacity-80 truncate text-slate-600">
+                    <div className="text-[10px] font-black tracking-wide uppercase truncate text-emerald-400">
                       {activeCart.name} • {paymentBadgeLabel}
                     </div>
                     {selectedCustomer && (
-                      <div className="text-[10px] font-bold text-slate-700 truncate">
+                      <div className="text-[10px] font-bold text-slate-200 truncate">
                         {selectedCustomer.name}
                       </div>
                     )}
                   </div>
                   <div
                     style={{ color: sectorTheme.totalTextColor }}
-                    className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight leading-none"
+                    className="text-2xl sm:text-3xl font-black font-mono tabular-nums tracking-tight leading-none"
                   >
-                    {formatTR(cartCalculation.grandTotal)}
+                    {formatTR(cartCalculation.grandTotal)} TL
                   </div>
                 </div>
 
@@ -1322,8 +1671,16 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       }
                     }}
                     placeholder={sectorUx.searchPlaceholder}
-                    className="flex-1 min-w-0 bg-white border border-slate-400 px-2 py-1.5 text-xs font-semibold text-slate-900 placeholder-slate-400 rounded-sm focus:outline-none focus:border-blue-600"
+                    className="flex-1 min-w-0 bg-[#040e21] border border-[#184384] px-2.5 py-1.5 text-xs font-semibold text-slate-100 placeholder-slate-400 rounded-md focus:outline-none focus:border-sky-400"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setIsCameraScanOpen(true)}
+                    title={translate(lang, 'camera_scan')}
+                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] border border-[#1a4991] text-sky-300 font-bold text-xs shadow cursor-pointer flex items-center justify-center"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => processScannedBarcode(searchQuery)}
@@ -1331,17 +1688,135 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       backgroundColor: sectorTheme.accentSolidBg,
                       color: sectorTheme.accentSolidText,
                     }}
-                    className="px-3 py-1.5 rounded-sm font-bold text-xs shadow cursor-pointer hover:brightness-110 active:scale-95"
+                    className="px-3 py-1.5 rounded-md font-bold text-xs shadow cursor-pointer hover:brightness-110 active:scale-95"
                   >
-                    BUL
+                    {translate(lang, 'find_btn')}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
+          {/* Voice AI Auto-Checkout Bar (Works across all 22 sectors, Mic + Text input) */}
+          <div className="flex items-stretch gap-1.5 bg-[#07142b] border border-[#163c78] rounded-md p-1 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleVoiceMic}
+              title={translate(lang, 'voice_ai_btn')}
+              className={`px-2.5 py-1 rounded-md font-extrabold text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0 transition-colors ${
+                isVoiceListening
+                  ? 'bg-red-600 text-white'
+                  : 'bg-[#0e2d63] hover:bg-[#14408a] border border-sky-500/40 text-sky-100'
+              }`}
+            >
+              {isVoiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-sky-300" />}
+              <span className="hidden sm:inline">{isVoiceListening ? 'Dinliyor...' : translate(lang, 'voice_ai_btn')}</span>
+            </button>
+            <input
+              type="text"
+              value={voiceCommand}
+              onChange={(e) => setVoiceCommand(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && voiceCommand.trim()) {
+                  e.preventDefault();
+                  handleRunVoiceCheckout();
+                }
+              }}
+              placeholder={translate(lang, 'voice_placeholder')}
+              className="flex-1 min-w-0 px-2.5 py-1 text-xs font-medium text-slate-100 placeholder-slate-400 bg-[#040e21] border border-[#184384] rounded-md focus:outline-none focus:border-sky-400"
+            />
+            <button
+              type="button"
+              disabled={isVoiceLoading || !voiceCommand.trim()}
+              onClick={() => handleRunVoiceCheckout()}
+              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer flex-shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isVoiceLoading ? '...' : translate(lang, 'voice_calc_btn')}</span>
+            </button>
+          </div>
+
+          {/* Unknown Barcode Warning + Direct Add Product Navigation */}
+          {unknownScannedBarcode && (
+            <div className="px-2.5 py-1.5 rounded-md bg-amber-950/80 border border-amber-500/60 text-amber-100 text-[11px] font-bold flex items-center justify-between gap-2 flex-shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span className="truncate">
+                  {translate(lang, 'unknown_barcode_title')}: <strong className="font-mono">{unknownScannedBarcode}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {onNavigateToAddProductWithBarcode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = unknownScannedBarcode;
+                      setUnknownScannedBarcode(null);
+                      onNavigateToAddProductWithBarcode(code);
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{translate(lang, 'add_with_barcode_btn')}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setUnknownScannedBarcode(null)}
+                  className="p-0.5 text-amber-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Esnaf Easy Mode Quick-Tap Strip */}
+          {easyMode && (
+            <div className="grid grid-cols-4 gap-1.5 flex-shrink-0 bg-[#07142b] p-1.5 rounded-md border border-[#163c78]">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeCart.items.length === 0) return showToast('Sepet boş', 'err');
+                  setPaymentInitialMethod('cash');
+                  setIsPaymentOpen(true);
+                }}
+                className="py-3 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs cursor-pointer shadow"
+              >
+                {translate(lang, 'pay_cash')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeCart.items.length === 0) return showToast('Sepet boş', 'err');
+                  setPaymentInitialMethod('card');
+                  setIsPaymentOpen(true);
+                }}
+                className="py-3 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-black text-xs cursor-pointer shadow"
+              >
+                {translate(lang, 'pay_card')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCameraScanOpen(true)}
+                className="py-3 rounded-md bg-sky-600 hover:bg-sky-500 text-white font-black text-xs cursor-pointer shadow flex items-center justify-center gap-1"
+              >
+                <Camera className="w-4 h-4" />
+                <span>KAMERA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleVoiceMic}
+                className="py-3 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs cursor-pointer shadow flex items-center justify-center gap-1"
+              >
+                <Mic className="w-4 h-4" />
+                <span>SESLİ</span>
+              </button>
+            </div>
+          )}
+
           {/* TWO ROWS OF 3 ACTION BUTTONS */}
-          <div className="grid grid-cols-3 gap-1 flex-shrink-0">
+          <div className="grid grid-cols-3 gap-1.5 flex-shrink-0">
             {/* Row 1: NAKİT, POS, İADE */}
             <button
               type="button"
@@ -1350,10 +1825,10 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 setIsRefundMode(false);
                 audioService.clickKey();
               }}
-              className={`py-2 rounded-sm bg-gradient-to-b from-[#0b238c] to-[#040e47] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
+              className={`py-2 rounded-md bg-gradient-to-b from-[#0d2d66] to-[#061533] hover:brightness-115 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
                 activePayMode === 'cash' && !isRefundMode
-                  ? 'border-white ring-2 ring-blue-300'
-                  : 'border-[#1e3a8a]'
+                  ? 'border-sky-400 ring-2 ring-sky-400/60'
+                  : 'border-[#1b4a91]'
               }`}
             >
               NAKİT
@@ -1366,43 +1841,47 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 setIsRefundMode(false);
                 audioService.clickKey();
               }}
-              className={`py-2 rounded-sm bg-gradient-to-b from-[#9c5209] to-[#451d03] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
+              className={`py-2 rounded-md bg-gradient-to-b from-[#92400e] to-[#451a03] hover:brightness-115 active:scale-[0.98] text-amber-50 font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
                 activePayMode === 'card' && !isRefundMode
-                  ? 'border-white ring-2 ring-amber-300'
-                  : 'border-amber-900'
+                  ? 'border-amber-400 ring-2 ring-amber-400/60'
+                  : 'border-amber-700/70'
               }`}
             >
               POS
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setIsRefundMode((prev) => !prev);
-                audioService.clickKey();
-              }}
-              className={`py-2 rounded-sm bg-gradient-to-b from-[#0ea5e9] to-[#0369a1] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
-                isRefundMode
-                  ? 'border-white ring-2 ring-cyan-200'
-                  : 'border-sky-800'
-              }`}
-            >
-              {isRefundMode ? 'İADE (AKTİF)' : 'İADE'}
-            </button>
+            {showRefundExchange && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRefundMode((prev) => !prev);
+                  audioService.clickKey();
+                }}
+                className={`py-2 rounded-md bg-gradient-to-b from-[#0369a1] to-[#082f49] hover:brightness-115 active:scale-[0.98] text-sky-50 font-bold text-xs sm:text-sm border shadow-sm cursor-pointer transition-all ${
+                  isRefundMode
+                    ? 'border-cyan-300 ring-2 ring-cyan-300/60'
+                    : 'border-sky-600/60'
+                }`}
+              >
+                {isRefundMode ? 'İADE (AKTİF)' : 'İADE'}
+              </button>
+            )}
 
             {/* Row 2: BEKLET, SON SATIŞ, TEMİZLE */}
-            <button
-              type="button"
-              onClick={handleHoldCart}
-              className="py-2 rounded-sm bg-gradient-to-b from-[#16a34a] to-[#052e16] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border border-emerald-800 shadow-sm cursor-pointer flex items-center justify-center gap-1"
-            >
-              <span>BEKLET</span>
-              {heldNonEmptyCount > 0 && (
-                <span className="bg-white text-emerald-900 text-[10px] font-black px-1.5 rounded-full">
-                  {heldNonEmptyCount}
-                </span>
-              )}
-            </button>
+            {showHoldCart && (
+              <button
+                type="button"
+                onClick={handleHoldCart}
+                className="py-2 rounded-md bg-gradient-to-b from-[#059669] to-[#064e3b] hover:brightness-115 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border border-emerald-500/50 shadow-sm cursor-pointer flex items-center justify-center gap-1"
+              >
+                <span>BEKLET</span>
+                {heldNonEmptyCount > 0 && (
+                  <span className="bg-white text-emerald-950 text-[10px] font-black px-1.5 rounded-full">
+                    {heldNonEmptyCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1413,7 +1892,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                   showToast('Henüz tamamlanmış satış yok', 'err');
                 }
               }}
-              className="py-2 rounded-sm bg-gradient-to-b from-[#0b238c] to-[#040e47] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border border-[#1e3a8a] shadow-sm cursor-pointer"
+              className="py-2 rounded-md bg-gradient-to-b from-[#0d2d66] to-[#061533] hover:brightness-115 active:scale-[0.98] text-slate-100 font-bold text-xs sm:text-sm border border-[#1b4a91] shadow-sm cursor-pointer"
             >
               SON SATIŞ
             </button>
@@ -1421,7 +1900,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             <button
               type="button"
               onClick={handleClearCart}
-              className="py-2 rounded-sm bg-gradient-to-b from-[#7f1d1d] to-[#3b0404] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs sm:text-sm border border-red-950 shadow-sm cursor-pointer"
+              className="py-2 rounded-md bg-gradient-to-b from-[#7f1d1d] to-[#450a0a] hover:brightness-115 active:scale-[0.98] text-rose-100 font-bold text-xs sm:text-sm border border-rose-600/50 shadow-sm cursor-pointer"
             >
               TEMİZLE
             </button>
@@ -1429,12 +1908,12 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
 
           {/* Active Order / Table / Service / Gift Note Banner */}
           {activeCart.customerNote && (
-            <div className="px-2 py-1 rounded-sm bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-950 flex items-center justify-between gap-2 flex-shrink-0">
+            <div className="px-2.5 py-1 rounded-md bg-[#0a1e42] border border-amber-500/50 text-[10.5px] font-bold text-amber-200 flex items-center justify-between gap-2 flex-shrink-0">
               <span className="truncate">Not: {activeCart.customerNote}</span>
               <button
                 type="button"
                 onClick={() => handleUpdateCartNote('')}
-                className="text-amber-700 hover:text-amber-950 font-black cursor-pointer"
+                className="text-amber-300 hover:text-white font-black cursor-pointer"
                 title="Notu temizle"
               >
                 ×
@@ -1442,74 +1921,97 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             </div>
           )}
 
-          {/* CART ITEMS TABLE */}
-          <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-400 rounded-sm overflow-hidden shadow-inner">
-            {/* Sector-Adaptive Table Header Row (Classic Crimson for market_classic, Sector Header for specialized architectures) */}
-            <div
-              style={
-                sectorTheme.layoutVariant === 'market_classic'
-                  ? undefined
-                  : { background: sectorTheme.headerGradient, borderColor: sectorTheme.headerBorder }
-              }
-              className={`grid grid-cols-12 text-white font-bold text-xs py-1.5 px-2 flex-shrink-0 border-b ${
-                sectorTheme.layoutVariant === 'market_classic'
-                  ? 'bg-gradient-to-b from-[#e11d48] via-[#dc2626] to-[#991b1b] border-red-900'
-                  : ''
-              }`}
-            >
-              <div className="col-span-6 truncate">
-                {sectorUx.cartTitle} ({activeCart.items.length})
+          {/* CART ITEMS TABLE (Midnight Navy Aesthetic) */}
+          <div className="flex-1 min-h-0 flex flex-col bg-[#051024] border border-[#164182] rounded-xl overflow-hidden shadow-[inset_0_1px_0_rgba(56,189,248,0.12)]">
+            {/* Table Title Header */}
+            <div className="px-3 py-2 bg-gradient-to-r from-[#081d42] to-[#061530] border-b border-[#164182] flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-2 text-xs font-black tracking-wide text-white truncate">
+                <ShoppingCart className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                <span className="truncate">
+                  {sectorUx.cartTitle.toUpperCase()} ({activeCart.items.length} ÜRÜN)
+                </span>
               </div>
-              <div className="col-span-2 text-center">Miktar</div>
-              <div className="col-span-2 text-right">Fiyat</div>
-              <div className="col-span-2 text-right">Toplam</div>
+              <span className="font-mono text-[10.5px] font-semibold text-slate-300 tabular-nums">
+                {now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
             </div>
 
-            {/* Crisp White Rows */}
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-300 bg-white">
-              {activeCart.items.map((item) => {
+            {/* Table Column Labels */}
+            <div className="grid grid-cols-12 text-slate-400 font-bold text-[10px] uppercase tracking-wider py-1.5 px-2.5 flex-shrink-0 bg-[#040d1f] border-b border-[#112d5c]">
+              <div className="col-span-6 truncate">ÜRÜN ADI</div>
+              <div className="col-span-2 text-center">MİKTAR</div>
+              <div className="col-span-2 text-right">BİRİM FİYAT</div>
+              <div className="col-span-2 text-right pr-4">TUTAR</div>
+            </div>
+
+            {/* Midnight Navy Cart Rows */}
+            <div className="flex-1 overflow-y-auto divide-y divide-[#102952] bg-[#051024]">
+              {activeCart.items.map((item, idx) => {
                 const isSelected = selectedItemId === item.id;
                 return (
                   <div
                     key={item.id}
                     onClick={() => setSelectedItemId(isSelected ? null : item.id)}
                     className={`cursor-pointer transition-colors ${
-                      isSelected ? 'bg-sky-100' : 'hover:bg-slate-50'
+                      isSelected ? 'bg-[#0c2652]' : 'hover:bg-[#081a38]'
                     }`}
                   >
-                    <div className="grid grid-cols-12 items-center px-2 py-1.5 text-xs text-slate-900 font-bold">
-                      <div className="col-span-6 min-w-0 pr-1">
-                        <div className="truncate">{item.name}</div>
-                        {item.notes && (
-                          <div className="text-[10px] font-semibold text-slate-600 italic truncate">
-                            {item.notes}
+                    <div className="grid grid-cols-12 items-center px-2.5 py-2 text-xs text-slate-100 font-bold">
+                      <div className="col-span-6 min-w-0 pr-1.5 flex items-center gap-2">
+                        <span className="text-[10.5px] font-mono text-slate-400 tabular-nums w-4 flex-shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate flex items-center gap-1">
+                            <span className="truncate text-slate-100">{item.name}</span>
+                            {item.variantLabel && !item.name.includes(`[${item.variantLabel}]`) && (
+                              <span className="px-1 py-0.2 rounded bg-sky-950 border border-sky-500/40 text-sky-200 text-[9px] font-black flex-shrink-0">
+                                {item.variantLabel}
+                              </span>
+                            )}
                           </div>
-                        )}
+                          {item.notes && (
+                            <div className="text-[10px] font-semibold text-sky-300/80 italic truncate">
+                              {item.notes}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="col-span-2 text-center tabular-nums">
+                      <div className="col-span-2 text-center font-mono text-slate-200 tabular-nums">
                         {item.unit === 'kg'
-                          ? formatTR(item.quantity, 3)
-                          : item.quantity.toFixed(1)}
+                          ? formatTR(item.quantity, 2)
+                          : item.quantity}
                       </div>
-                      <div className="col-span-2 text-right tabular-nums">
-                        {formatTR(item.unitPrice)}
+                      <div className="col-span-2 text-right font-mono text-slate-200 tabular-nums">
+                        {formatTR(item.unitPrice)} TL
                       </div>
-                      <div className="col-span-2 text-right tabular-nums">
-                        {formatTR(item.total)}
+                      <div className="col-span-2 text-right font-mono text-white tabular-nums flex items-center justify-end gap-1.5">
+                        <span>{formatTR(item.total)} TL</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeItem(item.id);
+                          }}
+                          title="Ürünü sepetten çıkar"
+                          className="text-sky-400/75 hover:text-rose-400 p-0.5 cursor-pointer flex-shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
 
                     {/* Quick row edit controls when selected */}
                     {isSelected && (
-                      <div className="px-2 pb-1.5 flex items-center justify-between gap-2 bg-sky-100/90 border-t border-sky-200">
-                        <div className="flex items-center gap-1">
+                      <div className="px-2.5 pb-2 pt-1 flex items-center justify-between gap-2 bg-[#092045] border-t border-[#174182]">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               updateItemQuantity(item.id, item.unit === 'kg' ? -0.5 : -1);
                             }}
-                            className="px-2 py-0.5 rounded bg-white border border-slate-400 text-slate-900 font-bold text-xs hover:bg-slate-100 cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-[#051024] border border-[#1a4991] text-slate-100 font-bold text-xs hover:bg-[#0d2754] cursor-pointer"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
@@ -1519,7 +2021,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                               e.stopPropagation();
                               updateItemQuantity(item.id, item.unit === 'kg' ? 0.5 : 1);
                             }}
-                            className="px-2 py-0.5 rounded bg-white border border-slate-400 text-slate-900 font-bold text-xs hover:bg-slate-100 cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-[#051024] border border-[#1a4991] text-slate-100 font-bold text-xs hover:bg-[#0d2754] cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -1531,7 +2033,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                             e.stopPropagation();
                             removeItem(item.id);
                           }}
-                          className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold flex items-center gap-1 hover:bg-red-700 cursor-pointer"
+                          className="px-2.5 py-1 rounded bg-rose-700 text-white text-[10px] font-bold flex items-center gap-1 hover:bg-rose-600 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Satır Sil</span>
@@ -1544,33 +2046,48 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
 
               {activeCart.items.length === 0 && (
                 <div className="h-full min-h-[120px] flex flex-col items-center justify-center text-slate-400 text-xs gap-1 px-3 text-center">
-                  <span className="font-semibold">{sectorUx.cartTitle} boş</span>
-                  <span className="text-[11px]">{sectorUx.emptyCartHint}</span>
+                  <span className="font-semibold text-slate-300">{sectorUx.cartTitle} boş</span>
+                  <span className="text-[11px] text-slate-400">{sectorUx.emptyCartHint}</span>
                 </div>
               )}
             </div>
+
+            {/* Bottom Cart Footer Bar */}
+            <div className="px-3 py-1.5 bg-[#040d1f] border-t border-[#143770] flex items-center justify-between text-[11px] font-bold flex-shrink-0">
+              <div className="flex items-center gap-1.5 text-slate-300">
+                <ShoppingBag className="w-3.5 h-3.5 text-sky-400" />
+                <span>
+                  TOPLAM <strong className="text-sky-400 font-black tabular-nums">{activeCart.items.length}</strong> ÜRÜN
+                </span>
+              </div>
+              <div className="text-slate-300">
+                TOPLAM ADET{' '}
+                <strong className="text-sky-400 font-black font-mono tabular-nums ml-1">
+                  {activeCart.items.reduce((s, it) => s + Number(it.quantity || 0), 0).toFixed(2).replace(/\.00$/, '').replace('.', ',')}
+                </strong>
+              </div>
+            </div>
           </div>
 
-          {/* BOTTOM-LEFT GREEN SUMMARY BOX + SCALE / HELD CARTS STRIP */}
+          {/* BOTTOM-LEFT EMERALD SUMMARY BOX + SCALE / HELD CARTS STRIP */}
           <div className="flex items-stretch justify-between gap-1.5 flex-shrink-0">
-            {/* Green Summary Box matching reference screenshot */}
             <button
               type="button"
               onClick={() => setIsCashMovementOpen(true)}
               title="Kasa Giriş / Çıkış ve Günlük Özet"
-              className="bg-gradient-to-b from-[#22c55e] via-[#15803d] to-[#052e16] text-white border border-emerald-700 rounded-sm px-3 py-1 text-center shadow cursor-pointer hover:brightness-110 active:scale-[0.98] min-w-[116px]"
+              className="bg-[#031814] hover:bg-[#052620] text-emerald-300 border border-emerald-500/45 rounded-md px-3 py-1 text-center shadow cursor-pointer transition-colors min-w-[116px]"
             >
-              <div className="text-xs font-extrabold tabular-nums leading-tight">
-                {formatTR(todaySummary.total, 1)}
+              <div className="text-xs font-extrabold font-mono text-[#22c55e] tabular-nums leading-tight">
+                {formatTR(todaySummary.total, 1)} TL
               </div>
-              <div className="text-[10px] font-semibold tabular-nums leading-tight opacity-95">
+              <div className="text-[10px] font-semibold text-slate-300 tabular-nums leading-tight">
                 {now.toLocaleDateString('tr-TR', {
                   day: '2-digit',
                   month: '2-digit',
                   year: 'numeric',
                 })}
               </div>
-              <div className="text-[10px] font-semibold tabular-nums leading-tight opacity-95">
+              <div className="text-[10px] font-semibold text-emerald-400/90 tabular-nums leading-tight">
                 {todaySummary.lastTime}
               </div>
             </button>
@@ -1586,10 +2103,10 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       setActiveCartId(c.id);
                       setSelectedItemId(c.items[0]?.id || null);
                     }}
-                    className={`px-2 py-1 rounded-sm text-[10px] font-bold border cursor-pointer ${
+                    className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
                       c.id === activeCartId
-                        ? 'bg-blue-700 text-white border-blue-900'
-                        : 'bg-white text-slate-800 border-slate-400'
+                        ? 'bg-[#0284c7] text-white border-sky-400'
+                        : 'bg-[#07142b] text-slate-200 border-[#163c78] hover:border-sky-400/60'
                     }`}
                   >
                     {c.name || `Sepet ${idx + 1}`} ({c.items.length})
@@ -1605,7 +2122,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       audioService.clickKey();
                     }}
                     title="Terazi Darası Al (F9)"
-                    className="px-2 py-1 rounded-sm bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold border border-slate-800 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10px] font-bold border border-[#1a4991] cursor-pointer"
                   >
                     DARA
                   </button>
@@ -1618,30 +2135,44 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       audioService.clickKey();
                     }}
                     title="Terazi Sıfırla (F8)"
-                    className="px-2 py-1 rounded-sm bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold border border-slate-800 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10px] font-bold border border-[#1a4991] cursor-pointer"
                   >
                     SIFIR
                   </button>
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={() => setIsCustomerSelectOpen(true)}
-                className="px-2 py-1 rounded-sm bg-white hover:bg-slate-100 text-slate-800 text-[10px] font-bold border border-slate-400 cursor-pointer flex items-center gap-1"
-              >
-                <UserCheck className="w-3 h-3 text-blue-700" />
-                <span>{selectedCustomer ? selectedCustomer.name.split(' ')[0] : 'CARİ'}</span>
-              </button>
+              {showCustomerDisplay && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomerDisplayModalOpen(true)}
+                  title="Canlı Müşteri Ekranı Önizle"
+                  className="px-2 py-1 rounded-md bg-[#071836] hover:bg-[#0d2754] text-sky-300 text-[10px] font-bold border border-[#1a4991] cursor-pointer flex items-center gap-1"
+                >
+                  <Monitor className="w-3 h-3" />
+                  <span>EKRAN</span>
+                </button>
+              )}
+
+              {showCreditCari && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomerSelectOpen(true)}
+                  className="px-2 py-1 rounded-md bg-[#07142b] hover:bg-[#0c2042] text-slate-100 text-[10px] font-bold border border-[#184384] cursor-pointer flex items-center gap-1"
+                >
+                  <UserCheck className="w-3 h-3 text-sky-400" />
+                  <span>{selectedCustomer ? selectedCustomer.name.split(' ')[0] : 'CARİ'}</span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* BOTTOM 4 FULL-WIDTH ACTION BUTTONS */}
-          <div className="grid grid-cols-4 gap-1 flex-shrink-0">
+          <div className="grid grid-cols-4 gap-1.5 flex-shrink-0">
             <button
               type="button"
               onClick={handleQuickSaveSale}
-              className="py-2.5 sm:py-3 rounded-sm bg-gradient-to-b from-[#1d9bf0] to-[#0265b8] hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-sky-800 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-sky-400/50 shadow cursor-pointer truncate px-1"
             >
               {sectorUx.saveLabel}
             </button>
@@ -1649,7 +2180,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             <button
               type="button"
               onClick={handlePrintAction}
-              className="py-2.5 sm:py-3 rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-orange-800 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#d97706] to-[#b45309] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-amber-400/45 shadow cursor-pointer truncate px-1"
             >
               {sectorUx.printLabel}
             </button>
@@ -1657,7 +2188,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             <button
               type="button"
               onClick={handleKickDrawer}
-              className="py-2.5 sm:py-3 rounded-sm bg-gradient-to-b from-[#c084fc] to-[#7e22ce] hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-purple-900 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#0f2e66] to-[#071836] hover:brightness-115 active:scale-[0.98] text-sky-100 font-extrabold text-[11px] sm:text-xs border border-[#1d509c] shadow cursor-pointer truncate px-1"
             >
               KASA AÇ
             </button>
@@ -1673,7 +2204,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 setPaymentInitialMethod(activePayMode);
                 setIsPaymentOpen(true);
               }}
-              className="py-2.5 sm:py-3 rounded-sm bg-gradient-to-b from-[#ef4444] to-[#b91c1c] hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-red-900 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#10b981] to-[#047857] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-emerald-400/60 shadow cursor-pointer truncate px-1"
             >
               {sectorUx.payPrimaryLabel}
             </button>
@@ -1697,7 +2228,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
               onProductClick={(p) => {
                 const weightToAdd =
                   p.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1;
-                addProductToCart(p, weightToAdd, p.isWeighable);
+                addOrPromptProductToCart(p, weightToAdd, p.isWeighable);
               }}
             />
           </div>
@@ -1715,20 +2246,203 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           handleCompleteSale(tenders, cashTendered, changeDue, true)
         }
         initialMethod={paymentInitialMethod}
+        allowSplitTender={featureFlags?.splitTender !== false}
+        allowCreditCari={showCreditCari}
       />
 
       <ReceiptModal
         isOpen={isReceiptOpen}
         sale={lastSale}
+        digitalReceiptToken={lastDigitalReceiptToken}
+        qrEnabled={featureFlags?.qrDigitalReceipt !== false}
         onClose={() => setIsReceiptOpen(false)}
       />
+
+      <CameraBarcodeModal
+        isOpen={isCameraScanOpen}
+        title="Satış Ekranı Kamera Barkod Okuyucu"
+        onClose={() => setIsCameraScanOpen(false)}
+        onDetected={(code) => {
+          setIsCameraScanOpen(false);
+          processScannedBarcode(code);
+        }}
+      />
+
+      {/* Voice AI Checkout Confirmation & Disambiguation Modal */}
+      {voiceResult && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-indigo-700 rounded-md shadow-2xl w-full max-w-lg overflow-hidden text-slate-900 max-h-[90vh] flex flex-col">
+            <div className="bg-gradient-to-r from-indigo-900 to-slate-900 text-white px-4 py-2.5 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-extrabold">
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                <span>SESLİ YAPAY ZEKA SEPET ÖNİZLEME</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoiceResult(null)}
+                className="p-1 rounded hover:bg-white/20 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3 text-xs">
+              <div className="p-2 bg-slate-100 border border-slate-300 rounded-sm">
+                <span className="font-bold text-slate-600">Komut: </span>
+                <span className="font-semibold text-slate-900">&ldquo;{voiceResult.rawCommand}&rdquo;</span>
+                <span className="ml-2 text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                  {voiceResult.engineUsed}
+                </span>
+              </div>
+
+              {(voiceResult.matchedLines || []).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-black text-emerald-900">Eşleşen Ürünler ({voiceResult.matchedLines.length})</div>
+                  {voiceResult.matchedLines.map((line: any, idx: number) => (
+                    <div
+                      key={`${line.productId}-${idx}`}
+                      className="flex items-center justify-between gap-2 p-2 bg-emerald-50 border border-emerald-300 rounded-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">{line.name}</div>
+                        <div className="text-[10px] text-slate-600">
+                          &ldquo;{line.spokenPhrase}&rdquo; • {formatTR(line.unitPrice)} TL / {line.unit}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0 font-mono font-bold">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVoiceResult((prev: any) => ({
+                              ...prev,
+                              matchedLines: prev.matchedLines.map((m: any, i: number) =>
+                                i === idx ? { ...m, quantity: Math.max(1, m.quantity - 1) } : m
+                              ),
+                            }))
+                          }
+                          className="px-1.5 py-0.5 bg-white border border-slate-400 rounded cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span>{line.quantity}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVoiceResult((prev: any) => ({
+                              ...prev,
+                              matchedLines: prev.matchedLines.map((m: any, i: number) =>
+                                i === idx ? { ...m, quantity: m.quantity + 1 } : m
+                              ),
+                            }))
+                          }
+                          className="px-1.5 py-0.5 bg-white border border-slate-400 rounded cursor-pointer"
+                        >
+                          +
+                        </button>
+                        <span className="w-16 text-right text-emerald-900">
+                          {formatTR(line.unitPrice * line.quantity)} TL
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(voiceResult.ambiguousItems || []).length > 0 && (
+                <div className="space-y-2">
+                  <div className="font-black text-amber-900">Netleştirme Gereken Ürünler</div>
+                  {voiceResult.ambiguousItems.map((amb: any, idx: number) => (
+                    <div key={idx} className="p-2.5 bg-amber-50 border border-amber-400 rounded-sm space-y-1.5">
+                      <div className="font-bold text-amber-950">
+                        &ldquo;{amb.spokenPhrase}&rdquo; ({amb.quantity} adet) — Hangi ürünü kastettiniz?
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(amb.candidates || []).map((c: any) => {
+                          const selected = voiceAmbiguousChoices[idx] === c.productId;
+                          return (
+                            <button
+                              key={c.productId}
+                              type="button"
+                              onClick={() =>
+                                setVoiceAmbiguousChoices((prev) => ({ ...prev, [idx]: c.productId }))
+                              }
+                              className={`px-2.5 py-1 rounded border text-[11px] font-bold cursor-pointer ${
+                                selected
+                                  ? 'bg-indigo-700 text-white border-indigo-900'
+                                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              {c.name} ({formatTR(c.unitPrice)} TL)
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(voiceResult.unmatchedTokens || []).length > 0 && (
+                <div className="p-2 bg-red-50 border border-red-300 rounded-sm text-[11px] text-red-900">
+                  Eşleşmeyen ifadeler: <strong>{voiceResult.unmatchedTokens.join(', ')}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="p-3 bg-slate-100 border-t border-slate-300 flex items-center justify-between">
+              <div className="text-xs font-black text-slate-900">
+                Tahmini Toplam:{' '}
+                <span className="font-mono text-emerald-700">
+                  {formatTR(
+                    (voiceResult.matchedLines || []).reduce(
+                      (s: number, l: any) => s + Number(l.unitPrice) * Number(l.quantity),
+                      0
+                    ) +
+                      (voiceResult.ambiguousItems || []).reduce((s: number, amb: any, idx: number) => {
+                        const cand = (amb.candidates || []).find(
+                          (c: any) => c.productId === voiceAmbiguousChoices[idx]
+                        );
+                        return s + (cand ? Number(cand.unitPrice) * Number(amb.quantity) : 0);
+                      }, 0)
+                  )}{' '}
+                  TL
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVoiceResult(null)}
+                  className="px-3 py-1.5 rounded border border-slate-400 font-bold text-xs cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmVoiceCheckout(false)}
+                  className="px-3.5 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs cursor-pointer"
+                >
+                  Sepete Ekle
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmVoiceCheckout(true)}
+                  className="px-3.5 py-1.5 rounded bg-indigo-700 hover:bg-indigo-800 text-white font-black text-xs cursor-pointer"
+                >
+                  Sepete Ekle &amp; Öde
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <QuickPluModal
         isOpen={isQuickPluOpen}
         onClose={() => setIsQuickPluOpen(false)}
         products={products}
+        primarySector={businessProfile?.primarySector}
         onAddProductWithWeight={(prod, weight) => {
-          addProductToCart(prod, weight, prod.isWeighable);
+          addOrPromptProductToCart(prod, weight, prod.isWeighable, true);
         }}
       />
 
@@ -1753,13 +2467,17 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
       />
 
       {/* Serial / IMEI Input Modal (Real scanned/stocked serials only) */}
-      {pendingSerialProduct && (
+      {pendingSerialProduct && (() => {
+        const useImeiLabel = isPhoneStoreSector(
+          pendingSerialProduct.product.sectorKey || businessProfile?.primarySector
+        );
+        return (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border-2 border-purple-700 rounded-md shadow-2xl w-full max-w-md overflow-hidden text-slate-900">
             <div className="bg-gradient-to-r from-purple-900 to-indigo-900 text-white px-4 py-2.5 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-extrabold">
                 <Cpu className="w-4 h-4" />
-                <span>IMEI / Seri Numarası Girişi</span>
+                <span>{useImeiLabel ? 'IMEI / Seri Numarası Girişi' : 'Seri Numarası Girişi'}</span>
               </div>
               <button
                 type="button"
@@ -1787,7 +2505,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 {pendingSerialProduct.product.name}
               </div>
               <p className="text-slate-600">
-                Bu ürün IMEI / Seri No takiplidir. Kutu üzerindeki gerçek seri numarasını okutun veya stoktaki kaydı seçin.
+                {useImeiLabel
+                  ? 'Bu ürün IMEI / Seri No takiplidir. Kutu üzerindeki gerçek IMEI veya seri numarasını okutun ya da stoktaki kaydı seçin.'
+                  : 'Bu ürün seri numarası takiplidir. Ürün veya ambalaj üzerindeki gerçek seri numarasını okutun ya da stoktaki kaydı seçin.'}
               </p>
 
               {availableSerials.length > 0 && (
@@ -1813,14 +2533,16 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
               )}
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">IMEI / Seri No *:</label>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {useImeiLabel ? 'IMEI / Seri No *:' : 'Seri Numarası *:'}
+                </label>
                 <input
                   type="text"
                   required
                   autoFocus
                   value={serialInput}
                   onChange={(e) => setSerialInput(e.target.value)}
-                  placeholder="Örn: 358910112233445 veya SN-..."
+                  placeholder={useImeiLabel ? 'Örn: 358910112233445 veya SN-...' : 'Örn: SN-2026-001482'}
                   className="w-full py-2 px-2.5 rounded border border-slate-400 font-mono font-bold bg-[#fffcd6]"
                 />
               </div>
@@ -1841,6 +2563,109 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Variant Picker Modal (Beden / Renk / Gramaj) */}
+      {pendingVariantProduct && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-indigo-700 rounded-md shadow-2xl w-full max-w-md overflow-hidden text-slate-900">
+            <div className="bg-gradient-to-r from-indigo-900 to-slate-900 text-white px-4 py-2.5 flex items-center justify-between">
+              <div className="text-xs font-extrabold">VARYANT SEÇİMİ (BEDEN / RENK / GRAMAJ)</div>
+              <button
+                type="button"
+                onClick={() => setPendingVariantProduct(null)}
+                className="p-1 rounded hover:bg-white/20 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <div className="font-black text-sm text-slate-900">{pendingVariantProduct.product.name}</div>
+                <div className="text-[11px] text-slate-600 mt-0.5">
+                  Lütfen sepete eklenecek varyantı seçin ({formatTR(pendingVariantProduct.product.price)} TL):
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {pendingVariantProduct.variants.map((variant) => (
+                  <button
+                    key={variant}
+                    type="button"
+                    onClick={() => {
+                      const target = pendingVariantProduct;
+                      setPendingVariantProduct(null);
+                      addProductToCart(
+                        target.product,
+                        target.quantity,
+                        target.isWeighed,
+                        undefined,
+                        false,
+                        variant
+                      );
+                    }}
+                    className="py-2.5 px-3 rounded-sm bg-indigo-50 hover:bg-indigo-700 hover:text-white border border-indigo-400 text-indigo-950 font-extrabold text-xs cursor-pointer transition-colors"
+                  >
+                    {variant}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setPendingVariantProduct(null)}
+                  className="px-3.5 py-1.5 rounded bg-slate-200 font-bold text-slate-800 cursor-pointer"
+                >
+                  İptal (ESC)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Customer Display Preview Modal (No window.open) */}
+      {isCustomerDisplayModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 border-2 border-slate-600 rounded-md shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-4 py-2.5 bg-slate-800 border-b border-slate-700 text-white flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-extrabold">
+                <Monitor className="w-4 h-4 text-emerald-400" />
+                <span>MÜŞTERİ EKRANI ÖNİZLEME</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline font-mono text-[10.5px] text-slate-300 bg-slate-950 px-2 py-1 rounded border border-slate-700">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/customer-display` : '/customer-display'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url =
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/customer-display`
+                        : '/customer-display';
+                    navigator.clipboard?.writeText(url).catch(() => {});
+                    showToast('Müşteri ekranı adresi panoya kopyalandı', 'ok');
+                  }}
+                  className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Bağlantıyı Kopyala</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsCustomerDisplayModalOpen(false)}
+                  className="p-1 rounded hover:bg-white/15 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="p-3 overflow-y-auto">
+              <CustomerDisplayScreen embedded />
+            </div>
           </div>
         </div>
       )}

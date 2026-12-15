@@ -2,7 +2,9 @@ import { getDb, runInTransaction } from '../db/connection.ts';
 import { evaluateProductRecognition } from './aiRecognition.ts';
 import { validateAndNormalizeBarcode } from './barcodeEngine.ts';
 import { processAndStoreProductImage } from './imageEngine.ts';
+import { extractSectorSpecificAttributes } from './sectorCatalogEngine.ts';
 import { buildSeparatedPricing, recordSupplierPricesAndHistory } from './priceIntelligence.ts';
+import { scheduleAutoPluSyncForProduct } from '../scalePluSync.ts';
 import type { AutomationSettings, RecognitionDecision, ScrapedRawProduct } from './types.ts';
 
 export interface IngestOutcome {
@@ -21,7 +23,13 @@ export async function ingestScrapedProduct(options: {
   const db = getDb();
   const { jobId, sourceId, raw, settings } = options;
 
-  const decision = await evaluateProductRecognition(raw, settings);
+  const srcMeta = db
+    .prepare('SELECT sector_key, business_id FROM product_sources WHERE id = ?')
+    .get(sourceId) as { sector_key?: string; business_id?: string } | undefined;
+  const businessId = srcMeta?.business_id || 'biz-default';
+  const detectedSectorKey = srcMeta?.sector_key || 'market';
+
+  const decision = await evaluateProductRecognition(raw, settings, businessId);
   const processedImg = await processAndStoreProductImage({
     imageUrl: raw.imageUrl,
     licenseType: raw.imageLicense || 'permitted_feed',
@@ -82,9 +90,16 @@ export async function ingestScrapedProduct(options: {
         .prepare('SELECT id, price, cost_price, vat_rate, image, brand, description, stock FROM products WHERE id = ?')
         .get(decision.matchedProductId) as any;
 
-      const snapshot = buildSeparatedPricing(raw, existing);
+      const peerRows = db
+        .prepare(
+          'SELECT COALESCE(web_price, competitor_price, recommended_price) AS p FROM supplier_prices WHERE product_id = ? AND source_id != ?'
+        )
+        .all(existing.id, sourceId) as { p: number | null }[];
+      const peerPrices = peerRows.map((r) => r.p).filter((n): n is number => typeof n === 'number' && n > 0);
+
+      const snapshot = buildSeparatedPricing(raw, existing, peerPrices);
       const nextSalePrice =
-        settings.autoUpdatePosSalePrice && snapshot.recommendedPrice
+        settings.autoUpdatePosSalePrice && snapshot.recommendedPrice && snapshot.priceStatus === 'verified'
           ? snapshot.recommendedPrice
           : existing.price;
       const nextCostPrice = snapshot.supplierCostPrice ?? existing.cost_price;
@@ -138,7 +153,7 @@ export async function ingestScrapedProduct(options: {
         }
       }
 
-      recordSupplierPricesAndHistory({ productId: existing.id, sourceId, raw, snapshot });
+      recordSupplierPricesAndHistory({ productId: existing.id, sourceId, sourceName: raw.sourceName, raw, snapshot });
 
       db.prepare(
         `INSERT INTO product_matches (
@@ -159,6 +174,10 @@ export async function ingestScrapedProduct(options: {
         now
       );
 
+      if (nextSalePrice !== existing.price) {
+        scheduleAutoPluSyncForProduct(businessId, existing.id);
+      }
+
       return { action: 'updated', productId: existing.id, decision };
     }
 
@@ -177,15 +196,22 @@ export async function ingestScrapedProduct(options: {
         ? 'g'
         : null;
 
+    const extractedAttrs = {
+      ...extractSectorSpecificAttributes(raw.title, detectedSectorKey),
+      ...(raw.attributes || {}),
+    };
+
     db.prepare(
       `INSERT INTO products (
-        id, barcode, plu_code, name, normalized_name, brand, model, description,
+        id, business_id, sector_key, barcode, plu_code, name, normalized_name, brand, model, description,
         category_name, unit, weight_value, weight_unit, package_count,
-        price, cost_price, vat_rate, stock, min_stock_alert, is_weighable, favorite,
+        price, cost_price, vat_rate, stock, min_stock_alert, is_weighable, attributes_json, favorite,
         emoji, image, status, confidence_score, created_at, updated_at
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5, ?, 1, NULL, ?, 'active', ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5, ?, ?, 1, NULL, ?, 'active', ?, ?, ?)`
     ).run(
       newProdId,
+      businessId,
+      detectedSectorKey,
       validBarcode,
       raw.title.trim(),
       decision.normalizedTitle,
@@ -202,6 +228,7 @@ export async function ingestScrapedProduct(options: {
       snapshot.vatRate,
       raw.inStock === false ? 0 : 12,
       raw.unit === 'kg' ? 1 : 0,
+      JSON.stringify(extractedAttrs),
       processedImg?.localPath || null,
       decision.confidenceScore,
       now,
@@ -234,16 +261,16 @@ export async function ingestScrapedProduct(options: {
       );
     }
 
-    if (raw.attributes) {
+    if (Object.keys(extractedAttrs).length > 0) {
       const insAttr = db.prepare(
         'INSERT INTO product_attributes (id, product_id, attr_key, attr_value, created_at) VALUES (?, ?, ?, ?, ?)'
       );
-      for (const [k, v] of Object.entries(raw.attributes)) {
+      for (const [k, v] of Object.entries(extractedAttrs)) {
         insAttr.run(`attr-${newProdId}-${k.slice(0, 16)}`, newProdId, k, String(v), now);
       }
     }
 
-    recordSupplierPricesAndHistory({ productId: newProdId, sourceId, raw, snapshot });
+    recordSupplierPricesAndHistory({ productId: newProdId, sourceId, sourceName: raw.sourceName, raw, snapshot });
 
     db.prepare(
       `INSERT INTO product_matches (

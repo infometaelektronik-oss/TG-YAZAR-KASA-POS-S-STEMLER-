@@ -88,6 +88,19 @@ test('RS-232 Scale Protocol Parsing', () => {
   assert.equal(dikomsanRes.weight, 1.2);
   assert.equal(dikomsanRes.isStable, true);
 
+  // ACLAS Ethernet Protocol: ST,GS,+002.750kg / US,NT,+001.100kg
+  const aclasRes = parseScaleData('ST,GS,+002.750kg\r\n', 'ACLAS');
+  assert.equal(aclasRes.isValid, true);
+  assert.equal(aclasRes.weight, 2.75);
+  assert.equal(aclasRes.isStable, true);
+  assert.equal(aclasRes.isTare, false);
+
+  const aclasUnstableTare = parseScaleData('US,NT,+001.100kg\r\n', 'ACLAS');
+  assert.equal(aclasUnstableTare.isValid, true);
+  assert.equal(aclasUnstableTare.weight, 1.1);
+  assert.equal(aclasUnstableTare.isStable, false);
+  assert.equal(aclasUnstableTare.isTare, true);
+
   // Custom regex parsing
   const customFrame = 'SCALE_RAW:WEIGHT=3.450KG;STABLE=1';
   const customRes = parseScaleData(customFrame, 'CUSTOM', 'WEIGHT=([0-9.]+)', 1);
@@ -97,6 +110,8 @@ test('RS-232 Scale Protocol Parsing', () => {
   // Frame generator
   const generated = generateMockScaleFrame('CAS', 1.5, true);
   assert.ok(generated.includes('ST,GS,+001.500kg'));
+  const generatedAclas = generateMockScaleFrame('ACLAS', 2.45, true);
+  assert.ok(generatedAclas.includes('ST,GS,+002.450kg'));
 });
 
 test('Cart Calculations and VAT Breakdown', () => {

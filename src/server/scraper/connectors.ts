@@ -1,4 +1,10 @@
 import { validateScraperSourceUrl } from './security.ts';
+import {
+  extractDoor1ChainHtmlProducts,
+  extractSanitizedPriceFromText,
+  getChainCatalogForUrl,
+  type SupermarketChainKey,
+} from './chainAdapters.ts';
 import type { AdapterKind, ScrapedRawProduct } from './types.ts';
 
 export interface SourceRecord {
@@ -12,6 +18,7 @@ export interface SourceRecord {
   retry_limit: number;
   permission_status: string;
   is_active: number;
+  source_door?: string;
 }
 
 export interface ConnectorFetchResult {
@@ -401,6 +408,7 @@ function parseSchemaOrgHtml(html: string, baseUrl: string): ScrapedRawProduct[] 
       for (const node of arr) {
         if (node['@type'] === 'Product' && node.name) {
           const offer = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+          const sanitized = extractSanitizedPriceFromText(String(offer?.price ?? ''));
           const id = String(node.sku || node.gtin13 || items.length + 1);
           items.push({
             sourceProductId: id,
@@ -409,8 +417,9 @@ function parseSchemaOrgHtml(html: string, baseUrl: string): ScrapedRawProduct[] 
             brand: node.brand?.name || (typeof node.brand === 'string' ? node.brand : undefined),
             barcode: node.gtin13 || node.gtin12 || node.gtin8 || null,
             categoryHint: node.category,
-            webPrice: offer?.price ? Number(offer.price) : null,
-            competitorPrice: offer?.price ? Number(offer.price) : null,
+            webPrice: sanitized.shelfPrice,
+            competitorPrice: sanitized.shelfPrice,
+            unitMeasurePrice: sanitized.unitPrice,
             inStock: offer?.availability ? !String(offer.availability).includes('OutOfStock') : true,
             imageUrl: typeof node.image === 'string' ? node.image : Array.isArray(node.image) ? node.image[0] : null,
             imageLicense: 'schema_org_permitted',
@@ -459,9 +468,13 @@ function parseJsonOrRestProducts(jsonData: any, baseUrl: string): ScrapedRawProd
       weightText: p.weightText || p.weight,
       supplierCostPrice: p.supplierCostPrice ?? p.costPrice ?? null,
       webPrice: p.webPrice ?? null,
+      listPrice: p.listPrice ?? null,
+      unitMeasurePrice: p.unitMeasurePrice ?? null,
       competitorPrice: p.competitorPrice ?? null,
+      discountedPrice: p.discountedPrice ?? null,
       campaignPrice: p.campaignPrice ?? null,
       vatRate: p.vatRate ?? null,
+      sourceName: p.sourceName ?? undefined,
       inStock: p.inStock !== false,
       imageUrl: p.imageUrl || null,
     }));
@@ -494,6 +507,15 @@ export async function fetchProductsFromSource(source: SourceRecord): Promise<Con
   let rawText = '';
 
   if (sec.isBuiltinFeed) {
+    const chainItems = getChainCatalogForUrl(sec.parsed.pathname);
+    if (chainItems) {
+      return {
+        success: true,
+        items: chainItems,
+        sourceFormat: 'door1_chain_adapter',
+        durationMs: Date.now() - start,
+      };
+    }
     const builtin = BUILTIN_FEEDS[sec.parsed.pathname];
     if (!builtin) {
       return {
@@ -557,12 +579,25 @@ export async function fetchProductsFromSource(source: SourceRecord): Promise<Con
 
   try {
     let items: ScrapedRawProduct[] = [];
+    const lowerUrl = source.base_url.toLowerCase();
+    const detectedChain: SupermarketChainKey | null = lowerUrl.includes('bim.com.tr')
+      ? 'bim'
+      : lowerUrl.includes('sokmarket.com.tr')
+      ? 'sok'
+      : lowerUrl.includes('file.com.tr')
+      ? 'file'
+      : lowerUrl.includes('a101.com.tr')
+      ? 'a101'
+      : null;
+
     if (source.adapter_kind === 'xml') {
       items = parseXmlProducts(rawText, source.base_url);
     } else if (source.adapter_kind === 'csv') {
       items = parseCsvProducts(rawText, source.base_url);
     } else if (source.adapter_kind === 'schema_html') {
-      items = parseSchemaOrgHtml(rawText, source.base_url);
+      items = detectedChain
+        ? extractDoor1ChainHtmlProducts(rawText, source.base_url, detectedChain)
+        : parseSchemaOrgHtml(rawText, source.base_url);
     } else {
       const json = JSON.parse(rawText);
       items = parseJsonOrRestProducts(json, source.base_url);
@@ -571,7 +606,7 @@ export async function fetchProductsFromSource(source: SourceRecord): Promise<Con
     return {
       success: true,
       items,
-      sourceFormat: source.adapter_kind,
+      sourceFormat: detectedChain ? `door1_${detectedChain}` : source.adapter_kind,
       durationMs: Date.now() - start,
     };
   } catch (err: any) {

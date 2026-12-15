@@ -1,24 +1,77 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Sale, PrinterConfig } from '../../types/pos';
 import { hardwareManager } from '../../services/hardwareService';
 import { storageService } from '../../services/storageService';
-import { Printer, DoorOpen, CheckCircle, X } from 'lucide-react';
+import { apiJson } from '../../services/apiClient';
+import { Printer, DoorOpen, CheckCircle, X, QrCode, Check } from 'lucide-react';
 
 interface ReceiptModalProps {
   sale: Sale | null;
   isOpen: boolean;
+  digitalReceiptToken?: string | null;
+  qrEnabled?: boolean;
   onClose: () => void;
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   sale,
   isOpen,
+  digitalReceiptToken,
+  qrEnabled = true,
   onClose,
 }) => {
   const [printerConfig] = useState<PrinterConfig>(() => storageService.getPrinterConfig());
   const [drawerKicked, setDrawerKicked] = useState(false);
+  const [resolvedToken, setResolvedToken] = useState<string | null>(digitalReceiptToken || null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    setResolvedToken(digitalReceiptToken || null);
+  }, [digitalReceiptToken, sale?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !sale || !qrEnabled) {
+      setQrDataUrl('');
+      return;
+    }
+    let active = true;
+    const ensureTokenAndQr = async () => {
+      let token = digitalReceiptToken || resolvedToken;
+      if (!token && sale.id) {
+        try {
+          const data = await apiJson(`/api/receipts/${encodeURIComponent(sale.id)}/share`, {
+            method: 'POST',
+          });
+          if (data?.token) token = data.token;
+        } catch {
+          // keep optional offline mode gracefully
+        }
+      }
+      if (!active || !token) return;
+      setResolvedToken(token);
+      const url = `${window.location.origin}/r/${token}`;
+      try {
+        const dataUrl = await QRCode.toDataURL(url, {
+          width: 112,
+          margin: 1,
+          color: { dark: '#0f172a', light: '#ffffff' },
+        });
+        if (active) setQrDataUrl(dataUrl);
+      } catch {
+        // ignore qr error
+      }
+    };
+    ensureTokenAndQr();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, sale, digitalReceiptToken, resolvedToken, qrEnabled]);
 
   if (!isOpen || !sale) return null;
+
+  const shareUrl = resolvedToken ? `${window.location.origin}/r/${resolvedToken}` : null;
 
   const handlePrint = () => {
     window.print();
@@ -186,12 +239,26 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <p>{printerConfig.footerMessage}</p>
               <p className="font-semibold text-[9px]">MALİ DEĞERİ YOKTUR / BİLGİ FİŞİ</p>
             </div>
+
+            {qrEnabled && qrDataUrl && shareUrl && (
+              <div className="mt-3 pt-2 border-t border-dashed border-slate-400 flex items-center justify-between gap-2 text-left">
+                <div className="text-[9.5px] leading-tight text-slate-700 space-y-0.5">
+                  <div className="font-extrabold text-slate-900 uppercase">QR DİJİTAL FİŞ</div>
+                  <div>Müşteri telefonundan okutarak fişi dijital görüntüleyebilir.</div>
+                </div>
+                <img
+                  src={qrDataUrl}
+                  alt="Dijital Fiş QR"
+                  className="w-16 h-16 border border-slate-400 bg-white p-0.5 flex-shrink-0"
+                />
+              </div>
+            )}
           </div>
         </div>
 
         {/* Footer Actions */}
         <div className="p-3 bg-[#d4d4d8] border-t border-slate-400 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={handleKickDrawer}
@@ -208,6 +275,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <Printer className="w-3.5 h-3.5" />
               <span>YAZDIR</span>
             </button>
+            {qrEnabled && shareUrl && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(shareUrl);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="px-3 py-2 rounded-sm bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold border border-slate-950 flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <QrCode className="w-3.5 h-3.5" />}
+                <span>{copiedLink ? 'LİNK KOPYALANDI' : 'QR LİNKİ KOPYALA'}</span>
+              </button>
+            )}
           </div>
 
           <button

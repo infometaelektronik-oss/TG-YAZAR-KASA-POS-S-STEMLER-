@@ -3,6 +3,7 @@ import { getDb } from '../db/connection.ts';
 import { normalizeTurkishText } from '../db/seed.ts';
 import { findProductByBarcode, validateAndNormalizeBarcode } from './barcodeEngine.ts';
 import { resolveCategoryForProduct } from './categoryEngine.ts';
+import { normalizeSectorQueryText } from './sectorCatalogEngine.ts';
 import type {
   AutomationSettings,
   LayerMatchScores,
@@ -16,7 +17,7 @@ const VARIANT_KEYWORDS = [
   'sade', 'kakaolu', 'vanilyali', 'muzlu', 'tam yagli', 'yarim yagli', 'yagsiz',
   'acili', 'tatli', 'tuzlu', 'tuzsuz', 'organik', 'glutensiz', 'laktozsuz', 'maden',
   // Multi-sector variants (perfume concentration, capacity, size, target)
-  'edp', 'edt', 'edc', 'extrait', 'tester',
+  'edp', 'edt', 'edc', 'extrait', 'tester', 'dekant',
   '64gb', '128gb', '256gb', '512gb', '1tb', '64 gb', '128 gb', '256 gb', '512 gb',
   'xs beden', 's beden', 'm beden', 'l beden', 'xl beden', 'xxl beden',
 ];
@@ -82,12 +83,12 @@ export function parseMeasureAndPack(title: string, weightHint?: string, packHint
 function tokenSimilarity(a: string, b: string): number {
   const stopWords = new Set(['ve', 'ile', 'icin', 'ml', 'lt', 'l', 'kg', 'gr', 'g', 'adet', 'paket', 'koli']);
   const tokensA = new Set(
-    normalizeTurkishText(a)
+    normalizeSectorQueryText(a)
       .split(' ')
       .filter((t) => t.length > 1 && !stopWords.has(t) && !/^\d+$/.test(t))
   );
   const tokensB = new Set(
-    normalizeTurkishText(b)
+    normalizeSectorQueryText(b)
       .split(' ')
       .filter((t) => t.length > 1 && !stopWords.has(t) && !/^\d+$/.test(t))
   );
@@ -166,11 +167,12 @@ JSON olarak yanıtla.`
 
 export async function evaluateProductRecognition(
   raw: ScrapedRawProduct,
-  settings: AutomationSettings
+  settings: AutomationSettings,
+  businessId: string = 'biz-default'
 ): Promise<RecognitionDecision> {
   const db = getDb();
   const parsedMeasure = parseMeasureAndPack(raw.title, raw.weightText, raw.packageText);
-  const normalizedTitle = normalizeTurkishText(raw.title);
+  const normalizedTitle = normalizeSectorQueryText(raw.title);
   const catRes = resolveCategoryForProduct({
     title: raw.title,
     categoryHint: raw.categoryHint,
@@ -204,7 +206,7 @@ export async function evaluateProductRecognition(
 
   // Step 2: Check exact barcode match
   if (barcodeCheck?.cleaned) {
-    const existingByBc = findProductByBarcode(barcodeCheck.cleaned);
+    const existingByBc = findProductByBarcode(barcodeCheck.cleaned, businessId);
     if (existingByBc) {
       const existingMeasure = parseMeasureAndPack(
         existingByBc.name,
@@ -272,9 +274,9 @@ export async function evaluateProductRecognition(
   // Step 3: Fuzzy / Multi-Layer Candidate Scan in existing products
   const allProducts = db
     .prepare(
-      'SELECT id, name, normalized_name, brand, category_name, weight_value, weight_unit, package_count, barcode, image FROM products'
+      'SELECT id, name, normalized_name, brand, category_name, weight_value, weight_unit, package_count, barcode, image FROM products WHERE business_id = ?'
     )
-    .all() as any[];
+    .all(businessId) as any[];
 
   let bestCandidate: any = null;
   let bestComposite = 0;

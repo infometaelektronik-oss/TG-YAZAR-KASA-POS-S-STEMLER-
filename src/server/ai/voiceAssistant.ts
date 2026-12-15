@@ -55,7 +55,9 @@ const modelCooldownUntil = new Map<string, number>();
 
 function getDiskCachePath(cacheKey: string): string {
   const hash = crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 24);
-  const dir = path.join(process.cwd(), 'data', 'tts_cache');
+  const dir = process.env.TG_POS_DATA_DIR
+    ? path.resolve(process.env.TG_POS_DATA_DIR, 'tts_cache')
+    : path.join(process.cwd(), 'data', 'tts_cache');
   return path.join(dir, `${hash}.wav`);
 }
 

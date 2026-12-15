@@ -16,6 +16,7 @@ export interface AssistantPrefs {
   isHidden: boolean;
   bubblesDisabled: boolean;
   voiceEnabled: boolean;
+  criticalStockVoiceEnabled: boolean;
 }
 
 export type AssistantSystemEvent =
@@ -35,6 +36,7 @@ const DEFAULT_PREFS: AssistantPrefs = {
   isHidden: false,
   bubblesDisabled: false,
   voiceEnabled: true,
+  criticalStockVoiceEnabled: true,
 };
 
 const SCREEN_BUBBLES: Record<PosNavKey, string> = {
@@ -319,6 +321,19 @@ class AssistantEventBus {
       if (myNonce !== this.speechNonce) return;
 
       if (!buffer) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(cleanText);
+            u.lang = 'tr-TR';
+            u.onend = () => finish();
+            u.onerror = () => finish();
+            window.speechSynthesis.speak(u);
+            return;
+          } catch {
+            // fallback error handled below
+          }
+        }
         finish(error || 'Gemini AI ses servisi yanıt vermedi.');
         return;
       }
@@ -378,6 +393,19 @@ class AssistantEventBus {
       source.start(0);
     } catch {
       if (myNonce !== this.speechNonce) return;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(cleanText);
+          u.lang = 'tr-TR';
+          u.onend = () => finish();
+          u.onerror = () => finish();
+          window.speechSynthesis.speak(u);
+          return;
+        } catch {
+          // ignore
+        }
+      }
       finish('Gemini AI ses dosyası oynatılamadı.');
     }
   }
@@ -472,11 +500,15 @@ class AssistantEventBus {
         break;
       }
       case 'low_stock': {
+        const remText =
+          typeof ev.remaining === 'number'
+            ? `, ${Number.isInteger(ev.remaining) ? ev.remaining : ev.remaining.toFixed(1)} adet kaldı`
+            : '';
         this.showBubble({
-          text: `Dikkat! Bir ürünün stok seviyesi azalıyor. (${ev.productName})`,
+          text: `Dikkat! ${ev.productName} azaldı${remText}.`,
           animState: 'warning',
           category: 'event',
-          speak: true,
+          speak: Boolean(this.prefs.criticalStockVoiceEnabled),
         });
         break;
       }

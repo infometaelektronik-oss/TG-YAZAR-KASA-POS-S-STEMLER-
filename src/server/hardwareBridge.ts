@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { parseScaleData } from '../services/scaleProtocolParser.ts';
+import { getDefaultScalePollCommand, parseScaleData } from '../services/scaleProtocolParser.ts';
 import {
   matchHardwareByDescriptors,
   normalizeHexId,
@@ -373,7 +373,7 @@ function probeSingleTcpPort(
 export async function probeLanHardwarePorts(
   targets: Array<{ ipAddress: string; tcpPort: number }>
 ): Promise<DiscoveredHardwareEntry[]> {
-  const safeTargets = targets.slice(0, 16);
+  const safeTargets = targets.slice(0, 24);
   const results = await Promise.all(
     safeTargets.map(async (t): Promise<DiscoveredHardwareEntry | null> => {
       const check = validateLanHardwareTarget(t.ipAddress, Number(t.tcpPort));
@@ -522,8 +522,10 @@ export async function pollScaleOverTcp(options: {
     socket.setTimeout(timeoutMs);
 
     socket.connect(check.port, check.host, () => {
-      if (options.pollCommand) {
-        socket.write(options.pollCommand);
+      const resolvedPoll = options.pollCommand || getDefaultScalePollCommand(options.protocol);
+      if (resolvedPoll) {
+        const unescaped = resolvedPoll.replace(/\\r/g, '\r').replace(/\\n/g, '\n');
+        socket.write(Buffer.from(unescaped, 'utf8'));
       } else {
         socket.write(Buffer.from([0x05]));
       }

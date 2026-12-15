@@ -15,8 +15,11 @@ export interface ProcessedImageResult {
   isValid: boolean;
 }
 
-const SCRAPED_IMAGE_DIR = path.resolve(process.cwd(), 'public', 'assets', 'scraped');
-const MANUAL_UPLOAD_DIR = path.resolve(process.cwd(), 'public', 'assets', 'uploads');
+const DATA_ASSETS_BASE = process.env.TG_POS_DATA_DIR
+  ? path.resolve(process.env.TG_POS_DATA_DIR, 'assets')
+  : path.resolve(process.cwd(), 'public', 'assets');
+const SCRAPED_IMAGE_DIR = path.resolve(DATA_ASSETS_BASE, 'scraped');
+const MANUAL_UPLOAD_DIR = path.resolve(DATA_ASSETS_BASE, 'uploads');
 
 function resolveUploadPath(baseDir: string, filename: string): string {
   const safeName = sanitizeSafeFilename(filename);

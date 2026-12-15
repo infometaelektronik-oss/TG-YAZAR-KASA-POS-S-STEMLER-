@@ -2,6 +2,7 @@ import {
   ScaleConfig,
   ScaleMode,
   ScaleState,
+  ScaleTransportType,
   Sale,
   PrinterConfig,
   OkcConfig,
@@ -17,7 +18,7 @@ export interface SerialLogEntry {
   id: string;
   timestamp: number;
   direction: 'RX' | 'TX';
-  transport?: 'RS232' | 'USB' | 'LAN' | 'SIM' | 'OKC' | 'HID';
+  transport?: 'RS232' | 'USB' | 'LAN' | 'BT' | 'SIM' | 'OKC' | 'HID';
   raw: string;
   hex: string;
   parsedWeight?: number;
@@ -135,6 +136,8 @@ class HardwareManager {
         ? 'SİMÜLATÖR'
         : this.scaleConfig.mode === 'ethernet'
         ? `LAN ${this.scaleConfig.ipAddress}:${this.scaleConfig.tcpPort}`
+        : this.scaleConfig.mode === 'bluetooth'
+        ? `BT ${this.scaleConfig.bluetoothDeviceName || 'BLUETOOTH'}`
         : this.scaleConfig.mode === 'usb_serial'
         ? 'USB PORT'
         : 'RS-232 COM',
@@ -149,6 +152,12 @@ class HardwareManager {
   private serialPort: any = null;
   private serialReader: any = null;
   private isSerialReading: boolean = false;
+
+  // Real Web Bluetooth BLE GATT objects
+  private bleDevice: any = null;
+  private bleTxChar: any = null;
+  private bleRxChar: any = null;
+  private bleNotifyHandler: ((ev: any) => void) | null = null;
 
   // Thermal Printer Web Serial object (RS-232 / USB)
   private printerSerialPort: any = null;
@@ -326,16 +335,24 @@ class HardwareManager {
       if (oldMode === 'real_serial' || oldMode === 'usb_serial') {
         this.disconnectSerial();
       }
+      if (oldMode === 'bluetooth') {
+        this.disconnectBluetoothScale();
+      }
       if (newConfig.mode === 'simulator') {
         this.scaleState.connectionLabel = 'SİMÜLATÖR';
         this.startSimulator();
       } else if (newConfig.mode === 'ethernet') {
         this.scaleState.isConnected = false;
         this.scaleState.connectionLabel = `LAN ${this.scaleConfig.ipAddress}:${this.scaleConfig.tcpPort}`;
+      } else if (newConfig.mode === 'bluetooth') {
+        this.scaleState.isConnected = Boolean(this.bleDevice?.gatt?.connected);
+        this.scaleState.connectionLabel = `BT ${this.scaleConfig.bluetoothDeviceName || 'TERAZİ'}`;
       } else {
         this.scaleState.isConnected = false;
         this.scaleState.connectionLabel = newConfig.mode === 'usb_serial' ? 'USB PORT' : 'RS-232 COM';
       }
+    } else if (this.scaleConfig.mode === 'ethernet' && (newConfig.ipAddress || newConfig.tcpPort)) {
+      this.scaleState.connectionLabel = `LAN ${this.scaleConfig.ipAddress}:${this.scaleConfig.tcpPort}`;
     }
     this.notifyScale();
   }
@@ -375,6 +392,10 @@ class HardwareManager {
 
   public isWebHidSupported(): boolean {
     return typeof navigator !== 'undefined' && 'hid' in navigator;
+  }
+
+  public isWebBluetoothSupported(): boolean {
+    return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
   }
 
   public async collectBrowserGrantedDescriptors(): Promise<BrowserDeviceDescriptor[]> {
@@ -738,10 +759,276 @@ class HardwareManager {
     }
   }
 
+  // --- Real Web Bluetooth BLE GATT Scale Bridge ---
+  public async connectBluetoothScale(): Promise<{
+    success: boolean;
+    deviceName?: string;
+    deviceId?: string;
+    hasWritableCharacteristic?: boolean;
+    error?: string;
+  }> {
+    if (!this.isWebBluetoothSupported()) {
+      return {
+        success: false,
+        error:
+          'Tarayıcı Web Bluetooth desteklemiyor (Chrome/Edge HTTPS veya localhost gerektirir; Klasik Bluetooth SPP teraziler için işletim sistemi COM portunu "Bluetooth SPP / USB" ile bağlayabilirsiniz).',
+      };
+    }
+
+    const BLE_UART_SERVICES = [
+      '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART Service (NUS)
+      '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / AT-09 BLE UART
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip ISSC Transparent UART
+      '0000181d-0000-1000-8000-00805f9b34fb', // Weight Scale GATT
+      '0000fff0-0000-1000-8000-00805f9b34fb', // Generic Scale UART
+    ];
+
+    try {
+      this.stopSimulator();
+      this.stopEthernetPolling();
+      await this.disconnectBluetoothScale();
+
+      const device = await (navigator as any).bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: BLE_UART_SERVICES,
+      });
+
+      const server = await device.gatt.connect();
+      const services = await server.getPrimaryServices();
+
+      let txChar: any = null;
+      let rxChar: any = null;
+      for (const svc of services) {
+        const chars = await svc.getCharacteristics();
+        for (const ch of chars) {
+          if (!txChar && (ch.properties?.write || ch.properties?.writeWithoutResponse)) {
+            txChar = ch;
+          }
+          if (!rxChar && (ch.properties?.notify || ch.properties?.indicate)) {
+            rxChar = ch;
+          }
+        }
+      }
+
+      if (rxChar) {
+        await rxChar.startNotifications();
+        let bleBuffer = '';
+        const decoder = new TextDecoder();
+        this.bleNotifyHandler = (event: any) => {
+          const chunk = decoder.decode(event?.target?.value);
+          bleBuffer += chunk;
+          const lines = bleBuffer.split(/[\r\n]+/);
+          bleBuffer = lines.pop() || '';
+          for (const ln of lines) {
+            if (ln.trim()) {
+              this.handleIncomingRawLine(ln, 'BT');
+            }
+          }
+        };
+        rxChar.addEventListener('characteristicvaluechanged', this.bleNotifyHandler);
+      }
+
+      const devName = device.name || `BLE Terazi (${String(device.id || '').slice(0, 6)})`;
+      this.bleDevice = device;
+      this.bleTxChar = txChar;
+      this.bleRxChar = rxChar;
+      this.scaleConfig.mode = 'bluetooth';
+      this.scaleConfig.bluetoothDeviceId = device.id;
+      this.scaleConfig.bluetoothDeviceName = devName;
+      this.saveLocalScaleConfig(this.scaleConfig);
+
+      this.scaleState.isConnected = true;
+      this.scaleState.connectionLabel = `BT (${devName})`;
+      this.notifyScale();
+
+      this.addLog({
+        timestamp: Date.now(),
+        direction: 'RX',
+        transport: 'BT',
+        raw: `BLE BAĞLANDI: ${devName} (${txChar ? 'Yazma + ' : ''}Okuma Aktif)`,
+        hex: '42 54 4F 4B',
+      });
+
+      return {
+        success: true,
+        deviceName: devName,
+        deviceId: device.id,
+        hasWritableCharacteristic: Boolean(txChar),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Bluetooth terazi eşleştirme/bağlantısı iptal edildi veya başarısız oldu.',
+      };
+    }
+  }
+
+  public async disconnectBluetoothScale(): Promise<void> {
+    try {
+      if (this.bleRxChar && this.bleNotifyHandler) {
+        this.bleRxChar.removeEventListener('characteristicvaluechanged', this.bleNotifyHandler);
+        await this.bleRxChar.stopNotifications().catch(() => {});
+      }
+      if (this.bleDevice?.gatt?.connected) {
+        this.bleDevice.gatt.disconnect();
+      }
+    } catch {
+      // ignore
+    } finally {
+      this.bleDevice = null;
+      this.bleTxChar = null;
+      this.bleRxChar = null;
+      this.bleNotifyHandler = null;
+      if (this.scaleConfig.mode === 'bluetooth') {
+        this.scaleState.isConnected = false;
+        this.notifyScale();
+      }
+    }
+  }
+
+  public async programScaleOverClientTransport(options: {
+    connectionType: ScaleTransportType;
+    baudRate?: number;
+    scaleName: string;
+    payloadText?: string;
+    base64Payload?: string;
+    itemCount?: number;
+    actionLabel?: string;
+  }): Promise<{
+    success: boolean;
+    bytesSent: number;
+    endpointLabel?: string;
+    error?: string;
+  }> {
+    let bytes: Uint8Array;
+    if (options.base64Payload) {
+      const bin = atob(options.base64Payload);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      bytes = new TextEncoder().encode(options.payloadText || '');
+    }
+
+    const hexPreview = Array.from(bytes.slice(0, 18))
+      .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+      .join(' ');
+    const actionTxt = options.actionLabel || 'PROGRAM';
+
+    if (options.connectionType === 'bluetooth_ble') {
+      if (!this.bleTxChar) {
+        const conn = await this.connectBluetoothScale();
+        if (!conn.success) {
+          return { success: false, bytesSent: 0, error: conn.error };
+        }
+        if (!this.bleTxChar) {
+          return {
+            success: false,
+            bytesSent: 0,
+            error: 'Seçilen Bluetooth cihazında yazılabilir GATT UART karakteristiği bulunamadı. Klasik Bluetooth teraziler için Bluetooth SPP (COM) modunu seçin.',
+          };
+        }
+      }
+
+      try {
+        const CHUNK_SIZE = 20;
+        for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
+          const slice = bytes.slice(offset, offset + CHUNK_SIZE);
+          if (this.bleTxChar.properties?.writeWithoutResponse && this.bleTxChar.writeValueWithoutResponse) {
+            await this.bleTxChar.writeValueWithoutResponse(slice);
+          } else {
+            await this.bleTxChar.writeValue(slice);
+          }
+        }
+        this.addLog({
+          timestamp: Date.now(),
+          direction: 'TX',
+          transport: 'BT',
+          raw: `BLE ${actionTxt} -> ${options.scaleName} (${bytes.length} B)`,
+          hex: hexPreview,
+        });
+        return {
+          success: true,
+          bytesSent: bytes.length,
+          endpointLabel: this.scaleConfig.bluetoothDeviceName || options.scaleName,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          bytesSent: 0,
+          error: err?.message || 'Bluetooth BLE yazma hatası.',
+        };
+      }
+    }
+
+    // USB Serial, RS-232 Serial, or Bluetooth SPP COM port via Web Serial
+    if (!this.isWebSerialSupported()) {
+      return {
+        success: false,
+        bytesSent: 0,
+        error: 'Tarayıcı Web Serial API desteklemiyor. USB/Bluetooth COM portu üzerinden doğrudan yazmak için Chrome veya Edge kullanın.',
+      };
+    }
+
+    let portToUse = this.serialPort;
+    let openedTemporarily = false;
+
+    try {
+      if (!portToUse || !portToUse.writable) {
+        portToUse = await (navigator as any).serial.requestPort();
+        await portToUse.open({
+          baudRate: options.baudRate || this.scaleConfig.baudRate || 9600,
+          dataBits: 8,
+          stopBits: 1,
+          parity: 'none',
+        });
+        openedTemporarily = true;
+      }
+
+      const writer = portToUse.writable.getWriter();
+      try {
+        await writer.write(bytes);
+      } finally {
+        writer.releaseLock();
+      }
+
+      const transportTag: SerialLogEntry['transport'] =
+        options.connectionType === 'bluetooth_spp'
+          ? 'BT'
+          : options.connectionType === 'usb_serial'
+          ? 'USB'
+          : 'RS232';
+
+      this.addLog({
+        timestamp: Date.now(),
+        direction: 'TX',
+        transport: transportTag,
+        raw: `${transportTag} ${actionTxt} -> ${options.scaleName} (${bytes.length} B)`,
+        hex: hexPreview,
+      });
+
+      return {
+        success: true,
+        bytesSent: bytes.length,
+        endpointLabel: `${transportTag} @ ${options.baudRate || 9600}`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        bytesSent: 0,
+        error: err?.message || 'USB / Seri / Bluetooth SPP portuna yazma başarısız oldu.',
+      };
+    } finally {
+      if (openedTemporarily && portToUse) {
+        await portToUse.close().catch(() => {});
+      }
+    }
+  }
+
   public async disconnectAllStreams(): Promise<void> {
     this.stopSimulator();
     this.stopEthernetPolling();
     await this.disconnectSerial();
+    await this.disconnectBluetoothScale();
     try {
       if (this.printerSerialPort) {
         await this.printerSerialPort.close();
@@ -797,12 +1084,20 @@ class HardwareManager {
     const ipAddress = this.scaleConfig.ipAddress || '192.168.1.50';
     const tcpPort = Number(this.scaleConfig.tcpPort || 4001);
 
+    const effectivePollLabel =
+      this.scaleConfig.pollCommand ||
+      (this.scaleConfig.protocol === 'ACLAS' ? 'W\\r\\n' : 'ENQ 0x05');
+    const effectiveHex =
+      this.scaleConfig.pollCommand || this.scaleConfig.protocol === 'ACLAS'
+        ? '57 0D 0A'
+        : '05';
+
     this.addLog({
       timestamp: Date.now(),
       direction: 'TX',
       transport: 'LAN',
-      raw: `TCP CONNECT ${ipAddress}:${tcpPort} (Poll: ${this.scaleConfig.pollCommand || 'ENQ 0x05'})`,
-      hex: '05',
+      raw: `TCP CONNECT ${ipAddress}:${tcpPort} (Poll: ${effectivePollLabel})`,
+      hex: effectiveHex,
     });
 
     const resp = await apiFetch('/api/hardware/scale/test-tcp', {
@@ -891,7 +1186,7 @@ class HardwareManager {
 
   private handleIncomingRawLine(
     line: string,
-    transport: 'RS232' | 'USB' | 'LAN' | 'SIM' = 'RS232',
+    transport: 'RS232' | 'USB' | 'LAN' | 'BT' | 'SIM' = 'RS232',
     latencyMs?: number
   ): void {
     const parsed = parseScaleData(
@@ -1239,6 +1534,47 @@ class HardwareManager {
     lines.push('\n\n\n');
 
     return lines.join('\n');
+  }
+
+  public attachHotplugWatchers(
+    onChange: (eventType: 'serial' | 'usb', action: 'connect' | 'disconnect') => void
+  ): () => void {
+    if (typeof navigator === 'undefined') return () => {};
+    const serial = (navigator as any).serial;
+    const usb = (navigator as any).usb;
+
+    const onSerialConnect = () => onChange('serial', 'connect');
+    const onSerialDisconnect = () => onChange('serial', 'disconnect');
+    const onUsbConnect = () => onChange('usb', 'connect');
+    const onUsbDisconnect = () => onChange('usb', 'disconnect');
+
+    try {
+      serial?.addEventListener?.('connect', onSerialConnect);
+      serial?.addEventListener?.('disconnect', onSerialDisconnect);
+    } catch {
+      // ignore unsupported browser event target
+    }
+    try {
+      usb?.addEventListener?.('connect', onUsbConnect);
+      usb?.addEventListener?.('disconnect', onUsbDisconnect);
+    } catch {
+      // ignore
+    }
+
+    return () => {
+      try {
+        serial?.removeEventListener?.('connect', onSerialConnect);
+        serial?.removeEventListener?.('disconnect', onSerialDisconnect);
+      } catch {
+        // ignore
+      }
+      try {
+        usb?.removeEventListener?.('connect', onUsbConnect);
+        usb?.removeEventListener?.('disconnect', onUsbDisconnect);
+      } catch {
+        // ignore
+      }
+    };
   }
 }
 

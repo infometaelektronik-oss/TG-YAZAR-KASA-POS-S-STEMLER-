@@ -27,6 +27,10 @@ export async function restartPosApplication(): Promise<void> {
       await window.tgDesktop.restartApp();
       return;
     }
+    if (typeof document !== 'undefined' && document.querySelector('[data-pos-embedded="1"]')) {
+      window.dispatchEvent(new CustomEvent('tg-pos-embedded-restart'));
+      return;
+    }
     window.location.reload();
   }
 }

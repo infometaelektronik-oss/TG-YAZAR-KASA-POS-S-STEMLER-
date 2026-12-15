@@ -9,6 +9,9 @@ import {
 import {
   SYSTEM_MODULES_21,
   SECTOR_DEFINITIONS,
+  SECTOR_FEATURE_TOGGLES,
+  filterProductsForSectors,
+  getDefaultFeatureFlagsForSector,
   getSectorDefinition,
   getCombinedCategoriesForSectors,
   generateValidEan13,
@@ -30,9 +33,12 @@ import {
 } from '../../services/apiClient';
 import { storageService } from '../../services/storageService';
 import { restartPosApplication } from '../../services/appRecoveryService';
+import { assistantEventBus } from '../../services/assistantEventBus';
 import { HardwareScreen } from '../hardware/HardwareScreen';
 import { SmartScraperWorkspace } from '../scraper/SmartScraperWorkspace';
+import { UpdateCenterPanel } from './UpdateCenterPanel';
 import { PosNavKey } from '../layout/PosSidebar';
+import { AppLang, translate } from '../../shared/i18n';
 import {
   Bot,
   Building2,
@@ -64,6 +70,14 @@ import {
   ShieldAlert,
   RotateCcw,
   Plus,
+  Volume2,
+  MessageCircle,
+  ShoppingCart,
+  Sparkles,
+  Search,
+  ChevronDown,
+  ChevronRight,
+  X,
 } from 'lucide-react';
 
 interface BusinessSettingsHubProps {
@@ -80,6 +94,10 @@ interface BusinessSettingsHubProps {
   onReplaySplash?: () => void;
   onUserUpdated?: (user: AuthUser) => void;
   onSessionInvalidated?: () => void;
+  easyMode?: boolean;
+  onToggleEasyMode?: (val: boolean) => void;
+  lang?: AppLang;
+  onChangeLang?: (lang: AppLang) => void;
 }
 
 const SIDEBAR_LABELS: Record<string, string> = {
@@ -105,10 +123,44 @@ const ROLE_LABELS: Record<UserRole, string> = {
 
 const formatTR = (n: number) => Number(n || 0).toFixed(2).replace('.', ',');
 
+interface SettingsGroupDef {
+  id: string;
+  label: string;
+  moduleIds: string[];
+}
+
+const SETTINGS_GROUPS: SettingsGroupDef[] = [
+  {
+    id: 'grp_business',
+    label: 'İşletme & Sistem',
+    moduleIds: ['mod_general', 'mod_branches', 'mod_offline', 'mod_integrations'],
+  },
+  {
+    id: 'grp_hardware',
+    label: 'Kasa, Ödeme & Donanım',
+    moduleIds: ['mod_payment', 'mod_scale', 'mod_printer', 'mod_barcode'],
+  },
+  {
+    id: 'grp_inventory_finance',
+    label: 'Stok, Tedarik & Finans',
+    moduleIds: ['mod_inventory', 'mod_suppliers', 'mod_finance', 'mod_einvoice', 'mod_reports'],
+  },
+  {
+    id: 'grp_growth_ai',
+    label: 'Müşteri, Kampanya & AI',
+    moduleIds: ['mod_customers', 'mod_campaigns', 'mod_scraper', 'mod_ai_assistant'],
+  },
+  {
+    id: 'grp_security_audit',
+    label: 'Güvenlik, Yedek & Denetim',
+    moduleIds: ['mod_security', 'mod_database', 'mod_audit', 'mod_notifications'],
+  },
+];
+
 export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
   initialModule = 'mod_general',
   businessProfile,
-  products,
+  products: externalProducts,
   currentUser,
   onProfileUpdated,
   onProductsRefresh,
@@ -119,8 +171,35 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
   onReplaySplash,
   onUserUpdated,
   onSessionInvalidated,
+  easyMode = false,
+  onToggleEasyMode,
+  lang = 'tr',
+  onChangeLang,
 }) => {
+  const products = useMemo(
+    () =>
+      filterProductsForSectors(
+        externalProducts,
+        businessProfile.primarySector,
+        businessProfile.secondarySectors,
+        businessProfile.hybridMode
+      ),
+    [
+      externalProducts,
+      businessProfile.primarySector,
+      businessProfile.secondarySectors,
+      businessProfile.hybridMode,
+    ]
+  );
   const [activeModule, setActiveModule] = useState<string>(initialModule);
+  const [settingsSearch, setSettingsSearch] = useState<string>('');
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const g of SETTINGS_GROUPS) {
+      initial[g.id] = g.moduleIds.includes(initialModule) || g.id === 'grp_business' || g.id === 'grp_hardware';
+    }
+    return initial;
+  });
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
 
   const showStatus = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
@@ -130,10 +209,19 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
 
   useEffect(() => {
     setActiveModule(initialModule);
+    const parentGrp = SETTINGS_GROUPS.find((g) => g.moduleIds.includes(initialModule));
+    if (parentGrp) {
+      setOpenGroups((prev) => ({ ...prev, [parentGrp.id]: true }));
+    }
   }, [initialModule]);
 
   const activeModuleMeta = useMemo(
     () => SYSTEM_MODULES_21.find((m) => m.id === activeModule) || SYSTEM_MODULES_21[0],
+    [activeModule]
+  );
+
+  const activeGroupMeta = useMemo(
+    () => SETTINGS_GROUPS.find((g) => g.moduleIds.includes(activeModule)) || SETTINGS_GROUPS[0],
     [activeModule]
   );
 
@@ -152,19 +240,30 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
     [businessProfile.primarySector]
   );
 
-  const prioritizedModules = useMemo(() => {
-    const prioritySet = new Set(sectorUx.priorityModuleIds);
-    return [...SYSTEM_MODULES_21].sort((a, b) => {
-      const aIdx = sectorUx.priorityModuleIds.indexOf(a.id);
-      const bIdx = sectorUx.priorityModuleIds.indexOf(b.id);
-      const aPri = aIdx >= 0 ? aIdx : 999;
-      const bPri = bIdx >= 0 ? bIdx : 999;
-      if (aPri !== bPri) return aPri - bPri;
-      if (prioritySet.has(a.id) && !prioritySet.has(b.id)) return -1;
-      if (!prioritySet.has(a.id) && prioritySet.has(b.id)) return 1;
-      return a.order - b.order;
-    });
-  }, [sectorUx.priorityModuleIds]);
+  const moduleMap = useMemo(() => {
+    const map = new Map<string, (typeof SYSTEM_MODULES_21)[number]>();
+    for (const m of SYSTEM_MODULES_21) map.set(m.id, m);
+    return map;
+  }, []);
+
+  const filteredSettingsGroups = useMemo(() => {
+    const q = settingsSearch.trim().toLowerCase();
+    return SETTINGS_GROUPS.map((grp) => {
+      const modules = grp.moduleIds
+        .map((id) => moduleMap.get(id))
+        .filter((m): m is (typeof SYSTEM_MODULES_21)[number] => Boolean(m))
+        .filter((m) => {
+          if (!q) return true;
+          return (
+            m.title.toLowerCase().includes(q) ||
+            m.shortLabel.toLowerCase().includes(q) ||
+            m.description.toLowerCase().includes(q) ||
+            grp.label.toLowerCase().includes(q)
+          );
+        });
+      return { ...grp, modules };
+    }).filter((grp) => grp.modules.length > 0);
+  }, [moduleMap, settingsSearch]);
 
   const isAuthenticated = Boolean(getAuthToken() && currentUser);
 
@@ -178,6 +277,10 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
     menuOrder: businessProfile.menuOrder,
     hiddenMenus: businessProfile.hiddenMenus,
     enabledModules: businessProfile.enabledModules,
+    featureFlags:
+      businessProfile.featureFlags && Object.keys(businessProfile.featureFlags).length > 0
+        ? businessProfile.featureFlags
+        : getDefaultFeatureFlagsForSector(businessProfile.primarySector),
   });
 
   useEffect(() => {
@@ -190,6 +293,10 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
       menuOrder: businessProfile.menuOrder,
       hiddenMenus: businessProfile.hiddenMenus,
       enabledModules: businessProfile.enabledModules,
+      featureFlags:
+        businessProfile.featureFlags && Object.keys(businessProfile.featureFlags).length > 0
+          ? businessProfile.featureFlags
+          : getDefaultFeatureFlagsForSector(businessProfile.primarySector),
     });
   }, [businessProfile]);
 
@@ -199,6 +306,9 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
         method: 'PUT',
         body: JSON.stringify(bizForm),
       });
+      const voiceEnabled = updated.featureFlags?.criticalStockVoice !== false;
+      setCriticalStockVoiceEnabled(voiceEnabled);
+      assistantEventBus.updatePrefs({ criticalStockVoiceEnabled: voiceEnabled });
       onProfileUpdated(updated);
       showStatus('İşletme profili, tema ve menü düzeni kaydedildi.');
     } catch (err: any) {
@@ -362,6 +472,56 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
   const [kvkkExportData, setKvkkExportData] = useState<any>(null);
   const [confirmAnonCustomerId, setConfirmAnonCustomerId] = useState<string | null>(null);
 
+  // Extended Features State (SQLite-backed Support Session, Voice Alert Toggle, Auto PO, Smart Pricing, Online Orders, Opt-in WhatsApp)
+  const [remoteSupportSession, setRemoteSupportSession] = useState<{
+    id: string;
+    session_code: string;
+    scope: string;
+    expires_at: number;
+  } | null>(null);
+  const [supportScope, setSupportScope] = useState<'read_diagnostics' | 'full_assisted'>('read_diagnostics');
+  const [controlServerUrl, setControlServerUrl] = useState('');
+  const [latestSupportNotice, setLatestSupportNotice] = useState<{
+    message: string;
+    issuedBy: string;
+    createdAt: number;
+  } | null>(null);
+  const [criticalStockVoiceEnabled, setCriticalStockVoiceEnabled] = useState<boolean>(
+    () => assistantEventBus.getSnapshot().prefs.criticalStockVoiceEnabled
+  );
+  const [poSuggestions, setPoSuggestions] = useState<any[]>([]);
+  const [priceSuggestions, setPriceSuggestions] = useState<any[]>([]);
+  const [onlineOrders, setOnlineOrders] = useState<any[]>([]);
+  const [orderSimForm, setOrderSimForm] = useState({
+    platform: 'yemeksepeti' as 'yemeksepeti' | 'trendyol' | 'getir' | 'web',
+    customerName: '',
+    productId: products[0]?.id || '',
+    quantity: '1',
+  });
+  const [whatsappOutbox, setWhatsappOutbox] = useState<any[]>([]);
+  const [waComposer, setWaComposer] = useState({
+    customerId: '',
+    templateType: 'receipt' as 'receipt' | 'order_update' | 'campaign',
+    messageBody: 'Sayın müşterimiz, alışveriş fişiniz ve puan bilginiz hazırlanmıştır.',
+  });
+
+  useEffect(() => {
+    const firstId = products[0]?.id || '';
+    const validIds = new Set(products.map((p) => p.id));
+    setTransferForm((prev) =>
+      prev.productId && validIds.has(prev.productId) ? prev : { ...prev, productId: firstId }
+    );
+    setAdjustForm((prev) =>
+      prev.productId && validIds.has(prev.productId) ? prev : { ...prev, productId: firstId }
+    );
+    setPoForm((prev) =>
+      prev.productId && validIds.has(prev.productId) ? prev : { ...prev, productId: firstId }
+    );
+    setOrderSimForm((prev) =>
+      prev.productId && validIds.has(prev.productId) ? prev : { ...prev, productId: firstId }
+    );
+  }, [products]);
+
   const loadModuleData = useCallback(async () => {
     if (activeModule === 'mod_offline') {
       setPendingOffline(storageService.getPendingOfflineSales());
@@ -370,6 +530,18 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
 
     try {
       switch (activeModule) {
+        case 'mod_general': {
+          const [activeSup, supStatus] = await Promise.all([
+            apiJson<any>('/api/support/remote-session').catch(() => null),
+            apiJson<any>('/api/support/remote-status').catch(() => null),
+          ]);
+          setRemoteSupportSession(activeSup && activeSup.session_code ? activeSup : null);
+          if (supStatus) {
+            if (typeof supStatus.controlServerUrl === 'string') setControlServerUrl(supStatus.controlServerUrl);
+            setLatestSupportNotice(supStatus.latestNotice || null);
+          }
+          break;
+        }
         case 'mod_payment': {
           const [sh, cm] = await Promise.all([apiJson('/api/shifts'), apiJson('/api/cash-movements')]);
           setShifts(Array.isArray(sh) ? sh : []);
@@ -377,8 +549,12 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
           break;
         }
         case 'mod_inventory': {
-          const wh = await apiJson('/api/warehouses');
+          const [wh, poSugg] = await Promise.all([
+            apiJson('/api/warehouses'),
+            apiJson('/api/inventory/po-suggestions').catch(() => []),
+          ]);
           setWarehouseData(wh);
+          setPoSuggestions(Array.isArray(poSugg) ? poSugg : []);
           break;
         }
         case 'mod_reports': {
@@ -401,23 +577,39 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
           break;
         }
         case 'mod_integrations': {
-          const w = await apiJson('/api/webhooks');
+          const [w, ord] = await Promise.all([
+            apiJson('/api/webhooks'),
+            apiJson('/api/orders').catch(() => []),
+          ]);
           setWebhooks(Array.isArray(w) ? w : []);
+          setOnlineOrders(Array.isArray(ord) ? ord : []);
           break;
         }
         case 'mod_customers': {
-          const c = await apiJson('/api/customers');
+          const [c, outbox] = await Promise.all([
+            apiJson('/api/customers'),
+            apiJson('/api/notifications/whatsapp-outbox').catch(() => []),
+          ]);
           setCustomers(Array.isArray(c) ? c : []);
+          setWhatsappOutbox(Array.isArray(outbox) ? outbox : []);
           break;
         }
         case 'mod_suppliers': {
-          const s = await apiJson('/api/suppliers');
+          const [s, poSugg] = await Promise.all([
+            apiJson('/api/suppliers'),
+            apiJson('/api/inventory/po-suggestions').catch(() => []),
+          ]);
           setSupplierData(s);
+          setPoSuggestions(Array.isArray(poSugg) ? poSugg : []);
           break;
         }
         case 'mod_campaigns': {
-          const cmp = await apiJson('/api/campaigns');
+          const [cmp, prSugg] = await Promise.all([
+            apiJson('/api/campaigns'),
+            apiJson('/api/pricing/suggestions').catch(() => []),
+          ]);
           setCampaigns(Array.isArray(cmp) ? cmp : []);
+          setPriceSuggestions(Array.isArray(prSugg) ? prSugg : []);
           break;
         }
         case 'mod_einvoice': {
@@ -447,8 +639,14 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
           break;
         }
         case 'mod_notifications': {
-          const notifs = await apiJson('/api/notifications');
+          const [notifs, custs, outbox] = await Promise.all([
+            apiJson('/api/notifications'),
+            apiJson('/api/customers').catch(() => []),
+            apiJson('/api/notifications/whatsapp-outbox').catch(() => []),
+          ]);
           setNotifications(Array.isArray(notifs) ? notifs : []);
+          setCustomers(Array.isArray(custs) ? custs : []);
+          setWhatsappOutbox(Array.isArray(outbox) ? outbox : []);
           break;
         }
       }
@@ -513,127 +711,64 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
     [products]
   );
 
+  const renderGroupIcon = (groupId: string) => {
+    switch (groupId) {
+      case 'grp_business':
+        return <Building2 className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />;
+      case 'grp_hardware':
+        return <Wallet className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />;
+      case 'grp_inventory_finance':
+        return <Warehouse className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />;
+      case 'grp_growth_ai':
+        return <Sparkles className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />;
+      default:
+        return <Shield className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />;
+    }
+  };
+
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-[#d4d4d8] text-slate-900">
-      {/* Compact Header, Sector Recommendation Spotlight & All 21 Module Selector Strip */}
-      <div className="bg-white border-b border-slate-400 p-2 flex-shrink-0 space-y-1.5 shadow-sm">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <Sliders className="w-4 h-4 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
-              <h1 className="text-xs sm:text-sm font-black text-slate-900 truncate">
-                21 MODÜL İŞLETME &amp; OTOMASYON MERKEZİ
-              </h1>
-            </div>
-            <p className="text-[11px] text-slate-600 truncate">
-              Aktif Sektör: <strong>{primarySectorDef.name}</strong>
-              {businessProfile.secondarySectors.length > 0 && ` (+${businessProfile.secondarySectors.length} ek sektör)`}
-            </p>
+    <div className="h-full w-full flex flex-col overflow-hidden bg-[#030a18] border border-[#153b75] rounded-lg text-slate-900">
+      {/* Compact Midnight Navy Settings Top Bar */}
+      <div className="bg-gradient-to-r from-[#071836] to-[#040e21] border-b border-[#164182] px-3 py-2 flex items-center justify-between gap-2 flex-shrink-0 text-white">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-sky-400 flex-shrink-0" />
+            <h1 className="text-xs sm:text-sm font-black tracking-wide truncate">
+              AYARLAR VE SİSTEM YÖNETİMİ
+            </h1>
           </div>
+          <p className="text-[11px] text-slate-300 truncate mt-0.5">
+            Aktif Sektör: <strong className="text-emerald-300">{primarySectorDef.name}</strong>
+            {businessProfile.secondarySectors.length > 0 && ` (+${businessProfile.secondarySectors.length} ek sektör)`}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <button
+            type="button"
+            data-testid="settings-open-update-center-btn"
+            onClick={() => {
+              setActiveModule('mod_integrations');
+              setOpenGroups((prev) => ({ ...prev, grp_business: true }));
+            }}
+            className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-sky-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+          >
+            Güncelleme &amp; Uyumluluk
+          </button>
           <button
             type="button"
             onClick={onOpenWizard}
-            style={{
-              backgroundColor: sectorTheme.accentSolidBg,
-              color: sectorTheme.accentSolidText,
-            }}
-            className="px-2.5 py-1.5 rounded-sm text-[11px] font-extrabold cursor-pointer flex-shrink-0 hover:brightness-110"
+            className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
           >
             Sektör Sihirbazı
           </button>
-        </div>
-
-        {/* Sector-Specific Spotlight Banner with 1-Click Recommended Modules */}
-        <div
-          data-testid="settings-sector-spotlight"
-          style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-          className="border rounded-sm p-2 space-y-1.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="min-w-0">
-              <div className="text-[10px] font-black uppercase tracking-wide text-slate-500">
-                Sektörünüz İçin Önerilen Kurulum &amp; Donanım
-              </div>
-              <div className="text-xs font-extrabold text-slate-900 truncate">
-                {sectorUx.settingsSpotlightTitle}
-              </div>
-              <div className="text-[10.5px] text-slate-600 truncate">
-                {sectorUx.settingsSpotlightDesc}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
-            {sectorUx.priorityModuleIds.map((modId) => {
-              const modMeta = SYSTEM_MODULES_21.find((m) => m.id === modId);
-              if (!modMeta) return null;
-              const isSelected = activeModule === modMeta.id;
-              return (
-                <button
-                  key={modId}
-                  type="button"
-                  onClick={() => setActiveModule(modId)}
-                  style={
-                    isSelected
-                      ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
-                      : undefined
-                  }
-                  className={`px-2 py-0.5 rounded-sm border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-all flex-shrink-0 ${
-                    isSelected
-                      ? 'border-transparent shadow-xs'
-                      : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-                  }`}
-                >
-                  ★ {modMeta.shortLabel}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* All 21 System Modules Compact Grid (Priority Sector Modules Surfaced First) */}
-        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-7 gap-1 max-h-[118px] overflow-y-auto pr-0.5">
-          {prioritizedModules.map((mod) => {
-            const isSelected = activeModule === mod.id;
-            const isRecommended = sectorUx.priorityModuleIds.includes(mod.id);
-            return (
-              <button
-                key={mod.id}
-                type="button"
-                onClick={() => setActiveModule(mod.id)}
-                title={mod.title}
-                style={
-                  isSelected
-                    ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
-                    : isRecommended
-                    ? { borderColor: sectorTheme.priceBadgeBg }
-                    : undefined
-                }
-                className={`px-1.5 py-1 rounded-sm border text-left transition-all cursor-pointer ${
-                  isSelected
-                    ? 'border-transparent font-black shadow-sm'
-                    : isRecommended
-                    ? 'bg-amber-50/70 hover:bg-amber-100/80 text-slate-900 font-extrabold'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-bold'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[9px] opacity-80 leading-none tabular-nums">
-                  <span>#{mod.order}</span>
-                  {isRecommended && (
-                    <span className="text-[8px] font-black uppercase">Önerilen</span>
-                  )}
-                </div>
-                <div className="text-[10px] leading-tight truncate mt-0.5">{mod.shortLabel}</div>
-              </button>
-            );
-          })}
         </div>
       </div>
 
       {/* Inline Status Toast */}
       {statusMsg && (
         <div
-          className={`mx-2 mt-1.5 px-3 py-1.5 rounded-sm border text-xs font-bold flex items-center gap-1.5 flex-shrink-0 ${
+          className={`mx-2.5 mt-2 px-3 py-1.5 rounded-md border text-xs font-bold flex items-center gap-1.5 flex-shrink-0 ${
             statusMsg.type === 'err'
               ? 'bg-red-100 border-red-400 text-red-900'
               : 'bg-emerald-100 border-emerald-500 text-emerald-900'
@@ -648,25 +783,143 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
         </div>
       )}
 
-      {/* Active Module Title Banner */}
-      {activeModule !== 'mod_scale' && activeModule !== 'mod_printer' && (
-        <div className="mx-2 mt-1.5 px-2.5 py-1.5 bg-slate-900 text-white rounded-sm flex items-center justify-between gap-2 flex-shrink-0">
-          <div className="min-w-0">
-            <div className="text-xs font-black truncate">
-              {activeModuleMeta.order}. {activeModuleMeta.title}
+      {/* 2-Column Categorized Settings Layout */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+        {/* Left Grouped Category Sidebar */}
+        <aside className="w-full md:w-[228px] lg:w-[244px] max-h-[210px] md:max-h-none bg-[#051024] border-b md:border-b-0 md:border-r border-[#153b75] flex flex-col flex-shrink-0 overflow-hidden text-slate-100">
+          {/* Quick Settings Search */}
+          <div className="p-2 border-b border-[#112d5c] flex-shrink-0">
+            <div className="relative flex items-center">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.target.value)}
+                placeholder="Ayarlarda ara..."
+                className="w-full pl-8 pr-7 py-1.5 rounded-md bg-[#030a18] border border-[#184384] text-xs font-medium text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-400"
+              />
+              {settingsSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsSearch('')}
+                  title="Aramayı temizle"
+                  className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-            <div className="text-[10px] text-slate-300 truncate">{activeModuleMeta.description}</div>
           </div>
-          {currentUser && (
-            <span className="text-[10px] px-2 py-0.5 bg-white/15 rounded-sm font-mono flex-shrink-0">
-              {currentUser.username} ({currentUser.role})
-            </span>
-          )}
-        </div>
-      )}
 
-      {/* Main Scrollable Module Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
+          {/* 5 Grouped Accordion Categories */}
+          <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5">
+            {filteredSettingsGroups.map((grp) => {
+              const isOpen = settingsSearch.trim().length > 0 || Boolean(openGroups[grp.id]);
+              const containsActive = grp.moduleIds.includes(activeModule);
+              return (
+                <div
+                  key={grp.id}
+                  className="rounded-md border border-[#112d5c] bg-[#040c1d] overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenGroups((prev) => ({ ...prev, [grp.id]: !isOpen }))
+                    }
+                    className={`w-full px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-left text-[11px] font-extrabold cursor-pointer transition-colors ${
+                      containsActive
+                        ? 'bg-[#081d42] text-white'
+                        : 'text-slate-300 hover:bg-[#071632] hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      {renderGroupIcon(grp.id)}
+                      <span className="truncate">{grp.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1 flex-shrink-0 text-slate-400">
+                      <span className="text-[9.5px] font-mono tabular-nums">{grp.modules.length}</span>
+                      {isOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="p-1 space-y-0.5 border-t border-[#102952] bg-[#030a18]">
+                      {grp.modules.map((mod) => {
+                        const isSelected = activeModule === mod.id;
+                        const isRecommended = sectorUx.priorityModuleIds.includes(mod.id);
+                        return (
+                          <button
+                            key={mod.id}
+                            type="button"
+                            onClick={() => setActiveModule(mod.id)}
+                            title={mod.description}
+                            className={`w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-[#0d2d66] border border-sky-400 text-white font-extrabold shadow-xs'
+                                : 'border border-transparent text-slate-300 hover:bg-[#081833] hover:text-white font-semibold'
+                            }`}
+                          >
+                            <span className="truncate">{mod.shortLabel}</span>
+                            {isRecommended && (
+                              <span
+                                className={`text-[9px] px-1.5 py-0.2 rounded font-bold flex-shrink-0 ${
+                                  isSelected
+                                    ? 'bg-emerald-500 text-slate-950'
+                                    : 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
+                                }`}
+                              >
+                                Öneri
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {filteredSettingsGroups.length === 0 && (
+              <div className="p-4 text-center text-[11px] text-slate-400">
+                Aramayla eşleşen ayar bulunamadı.
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Right Focused Module Content Panel */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#edf1f7] overflow-hidden">
+          {/* Active Category + Module Breadcrumb Header */}
+          <div className="px-3 py-2 bg-[#071836] border-b border-[#164182] text-white flex items-center justify-between gap-2 flex-shrink-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                <span>{activeGroupMeta.label}</span>
+                <span>/</span>
+                <span data-testid="settings-sector-spotlight" className="text-emerald-300 truncate">
+                  {sectorUx.settingsSpotlightTitle}
+                </span>
+              </div>
+              <div className="text-xs sm:text-sm font-black truncate mt-0.5">
+                {activeModuleMeta.title}
+              </div>
+              <div className="text-[10.5px] text-slate-300 truncate">
+                {activeModuleMeta.description}
+              </div>
+            </div>
+            {currentUser && (
+              <span className="text-[10px] px-2 py-0.5 bg-[#040e21] border border-[#1a4991] rounded font-mono text-sky-200 flex-shrink-0">
+                {currentUser.username} ({currentUser.role})
+              </span>
+            )}
+          </div>
+
+          {/* Main Scrollable Module Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
         {needsAuthPrompt ? (
           <div className="bg-white border border-slate-400 rounded-sm p-5 text-center space-y-3 shadow-sm">
             <Lock className="w-8 h-8 text-[#0b238c] mx-auto" />
@@ -782,6 +1035,171 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                   </div>
                 </div>
 
+                {/* Esnaf Kolay Modu, Dil (TR / EN) ve Destek Oturum Kodu */}
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5 text-xs">
+                  <div className="font-black flex items-center gap-1.5 text-slate-900">
+                    <Globe className="w-4 h-4 text-emerald-700" />
+                    <span>Esnaf Kolay Modu, Dil Tercihi &amp; Teknik Destek Kodu</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-black text-slate-900">{translate(lang, 'easy_mode')}</div>
+                        <div className="text-[10.5px] text-slate-600">{translate(lang, 'easy_mode_desc')}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleEasyMode?.(!easyMode)}
+                        className={`px-3 py-1.5 rounded-sm font-extrabold text-[11px] cursor-pointer flex-shrink-0 ${
+                          easyMode ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-800'
+                        }`}
+                      >
+                        {easyMode ? 'AÇIK' : 'KAPALI'}
+                      </button>
+                    </div>
+
+                    <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm space-y-1">
+                      <div className="font-black text-slate-900">{translate(lang, 'language_label')}</div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onChangeLang?.('tr')}
+                          className={`flex-1 py-1 rounded-sm font-bold text-[11px] cursor-pointer ${
+                            lang === 'tr' ? 'bg-[#0b238c] text-white' : 'bg-white border border-slate-300'
+                          }`}
+                        >
+                          Türkçe (TR)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChangeLang?.('en')}
+                          className={`flex-1 py-1 rounded-sm font-bold text-[11px] cursor-pointer ${
+                            lang === 'en' ? 'bg-[#0b238c] text-white' : 'bg-white border border-slate-300'
+                          }`}
+                        >
+                          English (EN)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm space-y-1.5">
+                      <div className="font-black text-slate-900 flex items-center justify-between gap-2">
+                        <span>Uzaktan Geliştirici Desteği (İzinli Oturum)</span>
+                        {bizForm.featureFlags?.remoteSupport === false ? (
+                          <span className="text-[9.5px] font-mono bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded border border-amber-300">
+                            ÖZELLİK KAPALI
+                          </span>
+                        ) : remoteSupportSession ? (
+                          <span className="text-[9.5px] font-mono bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded border border-emerald-300">
+                            AKTİF
+                          </span>
+                        ) : null}
+                      </div>
+                      {bizForm.featureFlags?.remoteSupport === false ? (
+                        <div className="text-[10.5px] text-amber-900 bg-amber-50 border border-amber-300 rounded-sm p-2">
+                          Uzaktan destek özelliği 30 Modül Özelliği arasından kapatılmış. Açmak için aşağıdan &ldquo;Geliştirici Uzaktan Destek İzni&rdquo; anahtarını etkinleştirin.
+                        </div>
+                      ) : !remoteSupportSession ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={supportScope}
+                            onChange={(e) => setSupportScope(e.target.value as 'read_diagnostics' | 'full_assisted')}
+                            className="px-2 py-1 border border-slate-300 rounded-sm bg-white text-[10.5px] font-semibold"
+                          >
+                            <option value="read_diagnostics">Sadece Teşhis Okuma (60 dk)</option>
+                            <option value="full_assisted">Tam Yardımlı Destek (60 dk)</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const created = await apiJson<any>('/api/support/remote-session', {
+                                  method: 'POST',
+                                  body: JSON.stringify({ scope: supportScope, durationMinutes: 60 }),
+                                });
+                                setRemoteSupportSession(created);
+                                showStatus(`Onaylı destek oturumu açıldı: ${created.session_code}`);
+                              } catch (err: any) {
+                                showStatus(err?.message || 'Destek kodu oluşturulamadı', 'err');
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-sm text-[11px] font-bold cursor-pointer"
+                          >
+                            İzinli Kod Üret
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-300 rounded-sm p-2">
+                          <div>
+                            <div className="font-mono font-black text-emerald-950 text-xs">
+                              {remoteSupportSession.session_code}
+                            </div>
+                            <div className="text-[10px] text-emerald-800">
+                              Kapsam: {remoteSupportSession.scope === 'full_assisted' ? 'Tam Yardımlı' : 'Teşhis'} • Bitiş:{' '}
+                              {new Date(remoteSupportSession.expires_at).toLocaleTimeString('tr-TR')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiJson(`/api/support/remote-session/${encodeURIComponent(remoteSupportSession.id)}`, {
+                                  method: 'DELETE',
+                                });
+                                setRemoteSupportSession(null);
+                                showStatus('Uzaktan destek izni iptal edildi.');
+                              } catch (err: any) {
+                                showStatus(err?.message || 'Oturum iptal edilemedi', 'err');
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white rounded-sm text-[10.5px] font-bold cursor-pointer"
+                          >
+                            İzni İptal Et
+                          </button>
+                        </div>
+                      )}
+                      {latestSupportNotice?.message && (
+                        <div className="bg-sky-50 border border-sky-300 rounded-sm p-2 text-[10.5px] text-sky-950">
+                          <div className="font-black">Destek Mühendisi Notu ({latestSupportNotice.issuedBy}):</div>
+                          <div>{latestSupportNotice.message}</div>
+                          <div className="text-[9.5px] text-sky-700 mt-0.5">
+                            {new Date(latestSupportNotice.createdAt).toLocaleString('tr-TR')}
+                          </div>
+                        </div>
+                      )}
+                      {bizForm.featureFlags?.remoteSupport !== false && (
+                        <div className="pt-1 border-t border-slate-200 flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="url"
+                            value={controlServerUrl}
+                            onChange={(e) => setControlServerUrl(e.target.value)}
+                            placeholder="Merkezi Destek Sunucusu URL (isteğe bağlı, örn: https://...)"
+                            className="flex-1 min-w-[200px] px-2 py-1 border border-slate-300 rounded-sm bg-white text-[10.5px] font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await apiJson<any>('/api/support/control-server', {
+                                  method: 'PUT',
+                                  body: JSON.stringify({ controlServerUrl }),
+                                });
+                                setControlServerUrl(res.controlServerUrl || '');
+                                showStatus('Merkezi destek sunucusu adresi kaydedildi.');
+                              } catch (err: any) {
+                                showStatus(err?.message || 'Adres kaydedilemedi', 'err');
+                              }
+                            }}
+                            className="px-2.5 py-1 border border-slate-400 bg-white hover:bg-slate-100 rounded-sm text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Bağlantıyı Kaydet
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Sidebar Menu Ordering & Visibility */}
                 <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2">
                   <div className="text-xs font-black text-slate-900">
@@ -835,19 +1253,82 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* 30 Toggleable Features Per Sector */}
+                  <div className="pt-2 border-t border-slate-300 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-xs font-black text-slate-900">
+                          Sektörel Özellik Anahtarları ({SECTOR_FEATURE_TOGGLES.length} Modül)
+                        </div>
+                        <div className="text-[10.5px] text-slate-600">
+                          İşletmenize göre istediğiniz özellikleri anında açıp kapatabilirsiniz.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBizForm((prev) => ({
+                            ...prev,
+                            featureFlags: getDefaultFeatureFlagsForSector(businessProfile.primarySector),
+                          }))
+                        }
+                        className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-900 rounded-sm text-[10.5px] font-bold cursor-pointer"
+                      >
+                        Sektör Varsayılanına Sıfırla
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto p-1 bg-slate-50 border border-slate-300 rounded-sm">
+                      {SECTOR_FEATURE_TOGGLES.map((feat) => {
+                        const checked = bizForm.featureFlags?.[feat.key] !== false;
+                        return (
+                          <label
+                            key={feat.key}
+                            className={`flex items-start gap-2 p-1.5 rounded-sm border text-[10.5px] cursor-pointer ${
+                              checked
+                                ? 'bg-white border-emerald-400 text-slate-900'
+                                : 'bg-slate-100 border-slate-300 text-slate-500'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setBizForm((prev) => ({
+                                  ...prev,
+                                  featureFlags: {
+                                    ...prev.featureFlags,
+                                    [feat.key]: e.target.checked,
+                                  },
+                                }))
+                              }
+                              className="mt-0.5 accent-emerald-700"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold leading-tight">{feat.label}</div>
+                              <div className="text-[9.5px] opacity-75">{feat.group}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleSaveGeneralProfile}
                     className="w-full py-2 rounded-sm bg-gradient-to-b from-[#16a34a] to-[#052e16] text-white font-black text-xs border border-emerald-950 cursor-pointer"
                   >
-                    Genel Profili ve Menü Düzenini Kaydet
+                    Genel Profili, 30 Özelliği ve Menü Düzenini Kaydet
                   </button>
                 </div>
               </div>
             )}
 
             {/* MOD 2 & 3: TERAZİ & YAZICI */}
-            {activeModule === 'mod_scale' && <HardwareScreen embedded focusSection="scale" />}
+            {activeModule === 'mod_scale' && (
+              <HardwareScreen embedded focusSection="scale" onProductsRefresh={onProductsRefresh} />
+            )}
             {activeModule === 'mod_printer' && <HardwareScreen embedded focusSection="printer" />}
 
             {/* MOD 4: BARKOD & VARYANT */}
@@ -1268,6 +1749,28 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                     </div>
                   </div>
 
+                  {/* Active License & Zero-Bypass Lock Status */}
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-400 rounded-sm flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-black text-emerald-950">
+                        Kullanıcı Adı + Şifre + Lisans Doğrulama Kilidi (Zorunlu &amp; Aktif)
+                      </div>
+                      <div className="text-[11px] text-emerald-900">
+                        {securityOverview?.license?.licensed
+                          ? `Lisans: ${securityOverview.license.keyHint} • Paket: ${securityOverview.license.plan} • Bağlı Kullanıcı: ${securityOverview.license.boundUsername || currentUser?.username || '-'}`
+                          : 'Lisans doğrulaması etkin — lisans ve şifre doğrulaması olmadan sistem modülleri kilitlidir.'}
+                      </div>
+                      {securityOverview?.localDatabasePath && (
+                        <div className="text-[10px] font-mono text-slate-700 mt-0.5 break-all">
+                          Yerel SQLite DB (Bulut DB Yok): {securityOverview.localDatabasePath}
+                        </div>
+                      )}
+                    </div>
+                    <span className="px-3 py-1.5 rounded-sm bg-emerald-700 text-white font-black text-[11px]">
+                      %100 Zorunlu Erişim Kilidi
+                    </span>
+                  </div>
+
                   {/* TOTP 2FA Interactive Panel */}
                   <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm space-y-2">
                     <div className="font-bold text-slate-900">İki Faktörlü Doğrulama (TOTP Authenticator)</div>
@@ -1505,6 +2008,10 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                   </div>
                 </div>
 
+                <div className="p-2 bg-emerald-50 border border-emerald-400 rounded-sm text-[11px] text-emerald-950 font-semibold">
+                  100% Yerel SQLite Veritabanı: Müşteri kayıtları, ürünler, stoklar ve satış fişleri yalnızca bu bilgisayarın yerel diskinde tutulur (Bulut DB kullanılmaz).
+                </div>
+
                 <div className="space-y-1.5">
                   {backups.map((b) => (
                     <div key={b.filename} className="p-2 border border-slate-300 rounded-sm bg-slate-50 space-y-1">
@@ -1581,50 +2088,153 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
               </div>
             )}
 
-            {/* MOD 11: ENTEGRASYON & WEBHOOK */}
+            {/* MOD 11: GÜNCELLEME MERKEZİ, ONLINE SİPARİŞ & DIŞ API WEBHOOK */}
             {activeModule === 'mod_integrations' && (
-              <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5 text-xs">
-                <div className="font-black flex items-center gap-1.5">
-                  <Webhook className="w-4 h-4 text-[#0b238c]" /> Dış API Webhook Tanımları ({webhooks.length})
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Webhook Adı"
-                    value={webhookForm.name}
-                    onChange={(e) => setWebhookForm((p) => ({ ...p, name: e.target.value }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm"
-                  />
-                  <input
-                    type="url"
-                    placeholder="https://erp.ornek.com/hook"
-                    value={webhookForm.targetUrl}
-                    onChange={(e) => setWebhookForm((p) => ({ ...p, targetUrl: e.target.value }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await apiJson('/api/webhooks', { method: 'POST', body: JSON.stringify(webhookForm) });
-                        setWebhookForm({ name: '', targetUrl: '', eventType: 'sale.completed' });
-                        showStatus('Webhook kaydedildi.');
-                        loadModuleData();
-                      } catch (err: any) {
-                        showStatus(err.message, 'err');
-                      }
-                    }}
-                    className="px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-sm cursor-pointer"
-                  >
-                    + Webhook Ekle
-                  </button>
-                </div>
-                {webhooks.map((w) => (
-                  <div key={w.id} className="p-2 bg-slate-50 border border-slate-300 rounded-sm flex justify-between text-[11px]">
-                    <span className="font-bold">{w.name} ({w.event_type})</span>
-                    <span className="font-mono text-slate-600 truncate max-w-[200px]">{w.target_url}</span>
+              <div className="space-y-3 text-xs">
+                <UpdateCenterPanel onStatus={showStatus} />
+
+                {/* Online Orders Channel Sync (Yemeksepeti / Trendyol / Getir / Web) */}
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5 text-xs">
+                  <div className="font-black flex items-center justify-between gap-2 flex-wrap">
+                    <span className="flex items-center gap-1.5">
+                      <ShoppingCart className="w-4 h-4 text-emerald-700" />
+                      <span>Online Sipariş Kanalı &amp; Otomatik Stok Düşümü ({onlineOrders.length})</span>
+                    </span>
                   </div>
-                ))}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                    <select
+                      value={orderSimForm.platform}
+                      onChange={(e) => setOrderSimForm((p) => ({ ...p, platform: e.target.value as any }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white font-bold"
+                    >
+                      <option value="yemeksepeti">Yemeksepeti</option>
+                      <option value="trendyol">Trendyol GO</option>
+                      <option value="getir">GetirÇarşı</option>
+                      <option value="web">Kendi Web Mağazam</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Müşteri Adı"
+                      value={orderSimForm.customerName}
+                      onChange={(e) => setOrderSimForm((p) => ({ ...p, customerName: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <select
+                      value={orderSimForm.productId}
+                      onChange={(e) => setOrderSimForm((p) => ({ ...p, productId: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      {products.slice(0, 50).map((pr) => (
+                        <option key={pr.id} value={pr.id}>
+                          {pr.name} (Stok: {pr.stock})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      value={orderSimForm.quantity}
+                      onChange={(e) => setOrderSimForm((p) => ({ ...p, quantity: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const prod = products.find((p) => p.id === orderSimForm.productId) || products[0];
+                        if (!prod) {
+                          showStatus('Sipariş eşleştirmesi için stokta en az 1 ürün olmalıdır.', 'err');
+                          return;
+                        }
+                        try {
+                          await apiJson(`/api/orders/ingest/${orderSimForm.platform}`, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              externalOrderId: `ORD-${Date.now().toString().slice(-6)}`,
+                              customerName: orderSimForm.customerName.trim() || 'Online Müşteri',
+                              items: [
+                                {
+                                  productId: prod.id,
+                                  barcode: prod.barcode,
+                                  name: prod.name,
+                                  quantity: Math.max(1, Number(orderSimForm.quantity) || 1),
+                                  unitPrice: prod.price,
+                                },
+                              ],
+                            }),
+                          });
+                          showStatus(`${orderSimForm.platform.toUpperCase()} siparişi alındı ve stok düşüldü.`);
+                          await onProductsRefresh();
+                          loadModuleData();
+                        } catch (err: any) {
+                          showStatus(err?.message || 'Sipariş aktarılamadı', 'err');
+                        }
+                      }}
+                      className="px-2.5 py-1.5 bg-[#0b238c] text-white font-extrabold rounded-sm cursor-pointer"
+                    >
+                      Sipariş Test Aktar
+                    </button>
+                  </div>
+
+                  {onlineOrders.length > 0 && (
+                    <div className="space-y-1 max-h-44 overflow-y-auto">
+                      {onlineOrders.slice(0, 12).map((ord) => (
+                        <div key={ord.id} className="p-2 bg-slate-50 border border-slate-300 rounded-sm flex justify-between text-[11px]">
+                          <div>
+                            <span className="font-mono font-bold uppercase text-indigo-800">[{ord.platform}]</span>{' '}
+                            <span className="font-bold">{ord.external_order_id}</span> • {ord.customer_name || 'Müşteri'}
+                          </div>
+                          <span className="font-mono font-black text-emerald-800">
+                            {formatTR(Number(ord.grand_total || 0))} TL • {ord.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5 text-xs">
+                  <div className="font-black flex items-center gap-1.5">
+                    <Webhook className="w-4 h-4 text-[#0b238c]" /> Dış API Webhook Tanımları ({webhooks.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="Webhook Adı"
+                      value={webhookForm.name}
+                      onChange={(e) => setWebhookForm((p) => ({ ...p, name: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <input
+                      type="url"
+                      placeholder="https://erp.ornek.com/hook"
+                      value={webhookForm.targetUrl}
+                      onChange={(e) => setWebhookForm((p) => ({ ...p, targetUrl: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await apiJson('/api/webhooks', { method: 'POST', body: JSON.stringify(webhookForm) });
+                          setWebhookForm({ name: '', targetUrl: '', eventType: 'sale.completed' });
+                          showStatus('Webhook kaydedildi.');
+                          loadModuleData();
+                        } catch (err: any) {
+                          showStatus(err.message, 'err');
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-sm cursor-pointer"
+                    >
+                      + Webhook Ekle
+                    </button>
+                  </div>
+                  {webhooks.map((w) => (
+                    <div key={w.id} className="p-2 bg-slate-50 border border-slate-300 rounded-sm flex justify-between text-[11px]">
+                      <span className="font-bold">{w.name} ({w.event_type})</span>
+                      <span className="font-mono text-slate-600 truncate max-w-[200px]">{w.target_url}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1724,6 +2334,33 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                         <span className={`font-mono font-black tabular-nums ${c.balance > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
                           {formatTR(c.balance)} TL
                         </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const nextOpt = !Boolean(c.whatsapp_opt_in);
+                              await apiJson(`/api/customers/${c.id}/whatsapp-optin`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ optIn: nextOpt }),
+                              });
+                              showStatus(
+                                nextOpt
+                                  ? `${c.name} için WhatsApp bildirim izni açıldı.`
+                                  : `${c.name} WhatsApp izni kapatıldı.`
+                              );
+                              loadModuleData();
+                            } catch (err: any) {
+                              showStatus(err?.message || 'WhatsApp izni güncellenemedi', 'err');
+                            }
+                          }}
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded-sm cursor-pointer ${
+                            c.whatsapp_opt_in
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {c.whatsapp_opt_in ? 'WA Onaylı' : 'WA İzni Ver'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => setPaymentDraft({ customerId: c.id, amount: String(Math.max(0, c.balance || 100)), note: 'Tahsilat' })}
@@ -1930,85 +2567,176 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {/* Auto Purchase Order Suggestions */}
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5 space-y-1.5">
+                  <div className="font-black flex items-center gap-1.5 text-amber-800">
+                    <Sparkles className="w-4 h-4" /> Otomatik Sipariş Önerileri ({poSuggestions.length})
+                  </div>
+                  {poSuggestions.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">Şu anda kritik seviyede otomatik sipariş önerisi yok.</div>
+                  ) : (
+                    poSuggestions.slice(0, 10).map((sugg) => (
+                      <div
+                        key={sugg.productId}
+                        className="flex items-center justify-between gap-2 p-2 bg-amber-50/70 border border-amber-300 rounded-sm text-[11px]"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">{sugg.name}</div>
+                          <div className="text-[10px] text-slate-600">
+                            Mevcut: {sugg.currentStock} • Min: {sugg.minStockAlert} • Tahmini Tutar:{' '}
+                            <span className="font-mono font-bold">{formatTR(sugg.estimatedOrderCost || 0)} TL</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPoForm((p) => ({
+                              ...p,
+                              productId: sugg.productId,
+                              quantity: String(sugg.suggestedOrderQty || 10),
+                              unitCost: String(sugg.unitCost || 0),
+                              notes: 'Otomatik kritik stok siparişi',
+                            }));
+                            showStatus(`${sugg.name} sipariş formuna aktarıldı.`);
+                          }}
+                          className="px-2.5 py-1 bg-[#0b238c] text-white font-bold rounded-sm text-[10px] cursor-pointer flex-shrink-0"
+                        >
+                          Forma Aktar ({sugg.suggestedOrderQty} Adet)
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             )}
 
             {/* MOD 14: KAMPANYA VE AKILLI FİYATLANDIRMA */}
             {activeModule === 'mod_campaigns' && (
-              <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5 text-xs">
-                <div className="font-black flex items-center gap-1"><Tag className="w-4 h-4 text-red-700" /> Yeni Kampanya & Kâr Marjı Koruması</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Kampanya Adı"
-                    value={campaignForm.name}
-                    onChange={(e) => setCampaignForm((p) => ({ ...p, name: e.target.value }))}
-                    className="col-span-2 px-2 py-1.5 border border-slate-400 rounded-sm"
-                  />
-                  <select
-                    value={campaignForm.campaignType}
-                    onChange={(e) => setCampaignForm((p) => ({ ...p, campaignType: e.target.value as any }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+              <div className="space-y-2.5 text-xs">
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2.5">
+                  <div className="font-black flex items-center gap-1"><Tag className="w-4 h-4 text-red-700" /> Yeni Kampanya & Kâr Marjı Koruması</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="Kampanya Adı"
+                      value={campaignForm.name}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, name: e.target.value }))}
+                      className="col-span-2 px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <select
+                      value={campaignForm.campaignType}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, campaignType: e.target.value as any }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      <option value="category_discount">Kategori İndirimi</option>
+                      <option value="percent_discount">Genel Yüzde İndirim</option>
+                      <option value="buy_x_pay_y">2 Al 1 Öde</option>
+                      <option value="fixed_bundle">Paket / Set Fiyatı</option>
+                    </select>
+                    <select
+                      value={campaignForm.targetCategory}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, targetCategory: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      {sectorCategories.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      placeholder="İndirim %"
+                      value={campaignForm.discountPercent}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, discountPercent: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Min. Kâr Marjı %"
+                      value={campaignForm.minMarginPercent}
+                      onChange={(e) => setCampaignForm((p) => ({ ...p, minMarginPercent: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await apiJson('/api/campaigns', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            ...campaignForm,
+                            discountPercent: Number(campaignForm.discountPercent) || 0,
+                            minMarginPercent: Number(campaignForm.minMarginPercent) || 10,
+                          }),
+                        });
+                        setCampaignForm((p) => ({ ...p, name: '' }));
+                        showStatus('Kampanya kuralı kaydedildi.');
+                        loadModuleData();
+                      } catch (err: any) {
+                        showStatus(err.message, 'err');
+                      }
+                    }}
+                    className="w-full py-1.5 bg-red-700 text-white font-extrabold rounded-sm cursor-pointer"
                   >
-                    <option value="category_discount">Kategori İndirimi</option>
-                    <option value="percent_discount">Genel Yüzde İndirim</option>
-                    <option value="buy_x_pay_y">2 Al 1 Öde</option>
-                    <option value="fixed_bundle">Paket / Set Fiyatı</option>
-                  </select>
-                  <select
-                    value={campaignForm.targetCategory}
-                    onChange={(e) => setCampaignForm((p) => ({ ...p, targetCategory: e.target.value }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
-                  >
-                    {sectorCategories.map((c) => (
-                      <option key={c} value={c}>{c}</option>
+                    Kampanyayı Aktifleştir
+                  </button>
+                  <div className="space-y-1 pt-1">
+                    {campaigns.map((c) => (
+                      <div key={c.id} className="flex justify-between p-1.5 bg-slate-50 border border-slate-300 rounded-sm text-[11px]">
+                        <span className="font-bold">{c.name} ({c.target_category})</span>
+                        <span className="font-mono font-bold text-red-700">%{c.discount_percent} (Min Marj %{c.min_margin_percent})</span>
+                      </div>
                     ))}
-                  </select>
-                  <input
-                    type="number"
-                    placeholder="İndirim %"
-                    value={campaignForm.discountPercent}
-                    onChange={(e) => setCampaignForm((p) => ({ ...p, discountPercent: e.target.value }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono"
-                  />
-                  <input
-                    type="number"
-                    placeholder="Min. Kâr Marjı %"
-                    value={campaignForm.minMarginPercent}
-                    onChange={(e) => setCampaignForm((p) => ({ ...p, minMarginPercent: e.target.value }))}
-                    className="px-2 py-1.5 border border-slate-400 rounded-sm font-mono"
-                  />
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await apiJson('/api/campaigns', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          ...campaignForm,
-                          discountPercent: Number(campaignForm.discountPercent) || 0,
-                          minMarginPercent: Number(campaignForm.minMarginPercent) || 10,
-                        }),
-                      });
-                      setCampaignForm((p) => ({ ...p, name: '' }));
-                      showStatus('Kampanya kuralı kaydedildi.');
-                      loadModuleData();
-                    } catch (err: any) {
-                      showStatus(err.message, 'err');
-                    }
-                  }}
-                  className="w-full py-1.5 bg-red-700 text-white font-extrabold rounded-sm cursor-pointer"
-                >
-                  Kampanyayı Aktifleştir
-                </button>
-                <div className="space-y-1 pt-1">
-                  {campaigns.map((c) => (
-                    <div key={c.id} className="flex justify-between p-1.5 bg-slate-50 border border-slate-300 rounded-sm text-[11px]">
-                      <span className="font-bold">{c.name} ({c.target_category})</span>
-                      <span className="font-mono font-bold text-red-700">%{c.discount_percent} (Min Marj %{c.min_margin_percent})</span>
-                    </div>
-                  ))}
+
+                {/* Smart Pricing Suggestions */}
+                <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2">
+                  <div className="font-black flex items-center gap-1.5 text-[#0b238c]">
+                    <Sparkles className="w-4 h-4" /> Akıllı Fiyatlandırma &amp; Marj Optimizasyonu ({priceSuggestions.length})
+                  </div>
+                  {priceSuggestions.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">Mevcut ürün fiyatları hedef kâr marjı aralığında.</div>
+                  ) : (
+                    priceSuggestions.slice(0, 10).map((ps) => (
+                      <div
+                        key={ps.productId}
+                        className="p-2 bg-slate-50 border border-slate-300 rounded-sm flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">{ps.name}</div>
+                          <div className="text-[10px] text-slate-600">
+                            Mevcut: {formatTR(ps.currentPrice)} TL • Maliyet: {formatTR(ps.costPrice)} TL • Marj: %{ps.currentMarginPct} • {ps.reason}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const existing = products.find((p) => p.id === ps.productId);
+                            if (!existing) return;
+                            try {
+                              await apiJson('/api/products/upsert', {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  ...existing,
+                                  price: ps.suggestedPrice,
+                                }),
+                              });
+                              showStatus(`${ps.name} fiyatı ${formatTR(ps.suggestedPrice)} TL olarak güncellendi.`);
+                              await onProductsRefresh();
+                              loadModuleData();
+                            } catch (err: any) {
+                              showStatus(err?.message || 'Fiyat güncellenemedi', 'err');
+                            }
+                          }}
+                          className="px-2.5 py-1 bg-emerald-700 text-white font-extrabold rounded-sm text-[10.5px] cursor-pointer"
+                        >
+                          {formatTR(ps.suggestedPrice)} TL Uygula
+                        </button>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -2368,19 +3096,151 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
               </div>
             )}
 
-            {/* MOD 21: BİLDİRİM MERKEZİ */}
+            {/* MOD 21: BİLDİRİM MERKEZİ, SESLİ STOK/SKT UYARI & WHATSAPP */}
             {activeModule === 'mod_notifications' && (
-              <div className="space-y-2 text-xs">
-                <div className="bg-white border border-slate-400 rounded-sm p-2.5 space-y-1">
-                  <div className="font-black flex items-center gap-1 text-red-700">
-                    <Bell className="w-4 h-4" /> Canlı Kritik Stok Uyarıları ({criticalLocalAlerts.length})
+              <div className="space-y-2.5 text-xs">
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5 space-y-1.5">
+                  <div className="font-black flex items-center justify-between gap-2 text-red-700 flex-wrap">
+                    <span className="flex items-center gap-1">
+                      <Bell className="w-4 h-4" /> Canlı Kritik Stok &amp; SKT Uyarıları ({criticalLocalAlerts.length})
+                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <label className="flex items-center gap-1.5 px-2 py-1 rounded-sm bg-slate-100 border border-slate-300 text-slate-900 text-[10.5px] font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={criticalStockVoiceEnabled}
+                          onChange={async (e) => {
+                            const nextVal = e.target.checked;
+                            setCriticalStockVoiceEnabled(nextVal);
+                            assistantEventBus.updatePrefs({ criticalStockVoiceEnabled: nextVal });
+                            const nextFlags = {
+                              ...(bizForm.featureFlags || {}),
+                              criticalStockVoice: nextVal,
+                            };
+                            setBizForm((p) => ({ ...p, featureFlags: nextFlags }));
+                            if (getAuthToken()) {
+                              try {
+                                const updated = await apiJson<BusinessProfileState>('/api/business/profile', {
+                                  method: 'PUT',
+                                  body: JSON.stringify({ featureFlags: nextFlags }),
+                                });
+                                onProfileUpdated(updated);
+                              } catch {
+                                // keep local assistant preference if offline
+                              }
+                            }
+                            showStatus(
+                              nextVal
+                                ? 'Kritik stok sesli uyarısı açıldı.'
+                                : 'Kritik stok sesli uyarısı kapatıldı.'
+                            );
+                          }}
+                          className="accent-emerald-700"
+                        />
+                        <span>Kritik Stok Sesli Uyarı</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+                            showStatus('Tarayıcı sesli okuma (TTS) desteklemiyor.', 'err');
+                            return;
+                          }
+                          const text =
+                            criticalLocalAlerts.length === 0
+                              ? 'Kritik stok uyarısı bulunmuyor, tüm ürünler yeterli.'
+                              : `Dikkat: ${criticalLocalAlerts.length} üründe kritik stok seviyesi tespit edildi. İlk ürün ${criticalLocalAlerts[0].name}, kalan stok ${criticalLocalAlerts[0].stock}.`;
+                          window.speechSynthesis.cancel();
+                          const u = new SpeechSynthesisUtterance(text);
+                          u.lang = lang === 'en' ? 'en-US' : 'tr-TR';
+                          window.speechSynthesis.speak(u);
+                          showStatus('Sesli kritik stok özeti okunuyor.');
+                        }}
+                        className="px-2.5 py-1 bg-slate-900 text-amber-300 rounded-sm text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Sesli Oku (TTS)</span>
+                      </button>
+                    </div>
                   </div>
                   {criticalLocalAlerts.slice(0, 12).map((p) => (
                     <div key={p.id} className="flex justify-between py-1 border-b border-slate-200 text-[11px]">
                       <span className="font-bold">{p.name}</span>
-                      <span className="font-mono text-red-700 font-bold">Stok: {p.stock} / Min: {p.minStockAlert}</span>
+                      <span className="font-mono text-red-700 font-bold">
+                        Stok: {p.stock} / Min: {p.minStockAlert}
+                        {p.expiryDate ? ` • SKT: ${p.expiryDate}` : ''}
+                      </span>
                     </div>
                   ))}
+                </div>
+
+                {/* KVKK Opt-In WhatsApp Composer & Outbox */}
+                <div className="bg-white border border-slate-400 rounded-sm p-2.5 space-y-2">
+                  <div className="font-black flex items-center gap-1.5 text-emerald-800">
+                    <MessageCircle className="w-4 h-4" /> KVKK Onaylı WhatsApp Müşteri Bildirimi
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                    <select
+                      value={waComposer.customerId}
+                      onChange={(e) => setWaComposer((p) => ({ ...p, customerId: e.target.value }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      <option value="">Müşteri Seçin...</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.whatsapp_opt_in ? '(Onaylı)' : '(İzin Yok)'}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={waComposer.templateType}
+                      onChange={(e) => setWaComposer((p) => ({ ...p, templateType: e.target.value as any }))}
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm bg-white"
+                    >
+                      <option value="receipt">Dijital Fiş / Bilgi</option>
+                      <option value="order_update">Sipariş Durumu</option>
+                      <option value="campaign">Kampanya Duyurusu</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={waComposer.messageBody}
+                      onChange={(e) => setWaComposer((p) => ({ ...p, messageBody: e.target.value }))}
+                      placeholder="Mesaj metni..."
+                      className="px-2 py-1.5 border border-slate-400 rounded-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!waComposer.customerId) {
+                          showStatus('Lütfen müşteri seçin.', 'err');
+                          return;
+                        }
+                        try {
+                          await apiJson('/api/notifications/whatsapp-send', {
+                            method: 'POST',
+                            body: JSON.stringify(waComposer),
+                          });
+                          showStatus('Onaylı müşteriye WhatsApp mesajı kuyruğa eklendi.');
+                          loadModuleData();
+                        } catch (err: any) {
+                          showStatus(err?.message || 'WhatsApp mesajı gönderilemedi', 'err');
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-emerald-700 text-white font-extrabold rounded-sm cursor-pointer"
+                    >
+                      Mesaj Gönder
+                    </button>
+                  </div>
+                  {whatsappOutbox.length > 0 && (
+                    <div className="space-y-1 pt-1 max-h-32 overflow-y-auto">
+                      {whatsappOutbox.slice(0, 8).map((msg) => (
+                        <div key={msg.id} className="flex justify-between text-[10.5px] py-1 border-b border-slate-200">
+                          <span className="truncate max-w-[70%]">{msg.message_body}</span>
+                          <span className="font-mono text-emerald-800 font-bold">{msg.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {notifications.length > 0 && (
@@ -2412,6 +3272,8 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
             )}
           </>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -5,7 +5,9 @@ import { normalizeTurkishText } from '../db/seed.ts';
 import { writeAuditLog } from '../auth/authMiddleware.ts';
 import {
   DEFAULT_SIDEBAR_ORDER,
+  getActiveSectorsForProfile,
   getCombinedCategoriesForSectors,
+  getDefaultFeatureFlagsForSector,
   getSectorDefinition,
   SECTOR_DEFINITIONS,
   SYSTEM_MODULES_21,
@@ -33,13 +35,20 @@ export function getBusinessProfile(businessId = 'biz-default'): BusinessProfileS
     // defaults
   }
 
+  const primarySector = prof?.primary_sector || 'market';
+  const defaultFlags = getDefaultFeatureFlagsForSector(primarySector);
+  const storedFlags =
+    setupAnswers?.featureFlags && typeof setupAnswers.featureFlags === 'object'
+      ? setupAnswers.featureFlags
+      : {};
+
   return {
     businessId,
     businessName: biz?.name || 'TG PERAKENDE & TİCARET',
     taxNumber: biz?.tax_number || '',
     phone: biz?.phone || '',
     address: biz?.address || '',
-    primarySector: prof?.primary_sector || 'market',
+    primarySector,
     secondarySectors,
     hybridMode: Boolean(prof?.hybrid_mode),
     isSetupComplete: Boolean(prof?.is_setup_complete),
@@ -48,6 +57,41 @@ export function getBusinessProfile(businessId = 'biz-default'): BusinessProfileS
     menuOrder: menuOrder.length > 0 ? menuOrder : DEFAULT_SIDEBAR_ORDER,
     hiddenMenus,
     setupAnswers,
+    featureFlags: { ...defaultFlags, ...storedFlags },
+  };
+}
+
+export function getActiveSectorSqlFilter(
+  businessId: string,
+  columnExpr = "COALESCE(NULLIF(TRIM(sector_key), ''), 'market')",
+  db = getDb()
+): { primarySector: string; activeSectors: string[]; sqlClause: string; params: string[] } {
+  const prof = db
+    .prepare(
+      'SELECT primary_sector, secondary_sectors_json, hybrid_mode FROM business_profiles WHERE business_id = ?'
+    )
+    .get(businessId) as
+    | { primary_sector?: string; secondary_sectors_json?: string; hybrid_mode?: number }
+    | undefined;
+
+  let secondarySectors: string[] = [];
+  try {
+    if (prof?.secondary_sectors_json) secondarySectors = JSON.parse(prof.secondary_sectors_json);
+  } catch {
+    secondarySectors = [];
+  }
+
+  const activeSectors = getActiveSectorsForProfile(
+    prof?.primary_sector || 'market',
+    secondarySectors,
+    Boolean(prof?.hybrid_mode)
+  );
+  const placeholders = activeSectors.map(() => '?').join(',');
+  return {
+    primarySector: activeSectors[0],
+    activeSectors,
+    sqlClause: `${columnExpr} IN (${placeholders})`,
+    params: activeSectors,
   };
 }
 
@@ -77,6 +121,17 @@ export function updateBusinessProfile(
   const nextPrimary = updates.primarySector || current.primarySector;
   const nextSecondary = updates.secondarySectors ?? current.secondarySectors;
   const nextHybrid = updates.hybridMode ?? nextSecondary.length > 0;
+
+  const baseAnswers = { ...(updates.setupAnswers ?? current.setupAnswers) };
+  if (updates.featureFlags) {
+    baseAnswers.featureFlags = {
+      ...getDefaultFeatureFlagsForSector(nextPrimary),
+      ...(baseAnswers.featureFlags || {}),
+      ...updates.featureFlags,
+    };
+  } else if (sectorChanged && !baseAnswers.featureFlags) {
+    baseAnswers.featureFlags = getDefaultFeatureFlagsForSector(nextPrimary);
+  }
 
   runInTransaction(() => {
     db.prepare(
@@ -118,7 +173,7 @@ export function updateBusinessProfile(
       JSON.stringify(updates.enabledModules ?? current.enabledModules),
       JSON.stringify(updates.menuOrder ?? current.menuOrder),
       JSON.stringify(updates.hiddenMenus ?? current.hiddenMenus),
-      JSON.stringify(updates.setupAnswers ?? current.setupAnswers),
+      JSON.stringify(baseAnswers),
       now
     );
 
@@ -213,15 +268,22 @@ export function updateBusinessProfile(
 
 export function getBusinessIntelligenceMetrics(businessId = 'biz-default') {
   const db = getDb();
+  const sectorFilter = getActiveSectorSqlFilter(businessId);
+  const pSectorFilter = getActiveSectorSqlFilter(
+    businessId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+
   const prodStats = db
     .prepare(
       `SELECT COUNT(*) as totalProducts,
               SUM(CASE WHEN stock <= min_stock_alert THEN 1 ELSE 0 END) as criticalStockCount,
               SUM(stock * cost_price) as totalStockCostValue,
               SUM(stock * price) as totalStockSaleValue
-       FROM products WHERE business_id = ? AND status = 'active'`
+       FROM products WHERE business_id = ? AND status = 'active' AND ${sectorFilter.sqlClause}`
     )
-    .get(businessId) as any;
+    .get(businessId, ...sectorFilter.params) as any;
 
   const salesStats = db
     .prepare(
@@ -253,11 +315,11 @@ export function getBusinessIntelligenceMetrics(businessId = 'biz-default') {
               COUNT(p.id) as productCount,
               COALESCE(SUM(p.stock * p.price), 0) as inventoryValue
        FROM products p
-       WHERE p.business_id = ? AND p.status = 'active'
+       WHERE p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}
        GROUP BY p.category_name
        ORDER BY inventoryValue DESC`
     )
-    .all(businessId);
+    .all(businessId, ...pSectorFilter.params);
 
   const cashierPerf = db
     .prepare(

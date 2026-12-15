@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import * as XLSX from 'xlsx';
 import { BusinessProfileState, Product, UnitType } from '../../types/pos';
 import { storageService } from '../../services/storageService';
 import { audioService } from '../../services/audioService';
@@ -6,13 +7,18 @@ import { apiFetch, apiJson, getAuthToken } from '../../services/apiClient';
 import { assistantEventBus } from '../../services/assistantEventBus';
 import { BarcodeLabelDesigner } from './BarcodeLabelDesigner';
 import { PosHeaderBar } from '../layout/PosHeaderBar';
+import { CameraBarcodeModal } from '../hardware/CameraBarcodeModal';
+import { CameraPhotoModal } from './CameraPhotoModal';
+import { attachUniversalHidScannerListener, subscribeSerialScans } from '../../services/universalScanner';
 import {
   UNIT_LABELS,
+  filterProductsForSectors,
   generateValidEan13,
   getCombinedCategoriesForSectors,
   getCombinedCustomFieldsForSectors,
   getGalleryPhotosForSectors,
   getSectorDefinition,
+  isPhoneStoreSector,
 } from '../../shared/sectorRegistry';
 import { resolveProductImageUrl } from '../../shared/sectorProductAssets';
 import { getSectorTheme } from '../../shared/sectorThemes';
@@ -40,6 +46,8 @@ import {
   Cpu,
   Lock,
   Star,
+  Camera,
+  ScanBarcode,
 } from 'lucide-react';
 
 interface InventoryScreenProps {
@@ -53,6 +61,8 @@ interface InventoryScreenProps {
   onExternalProductToEditHandled?: () => void;
   externalPhotoToUse?: string | null;
   onExternalPhotoToUseHandled?: () => void;
+  prefilledBarcode?: string | null;
+  onPrefilledBarcodeHandled?: () => void;
 }
 
 const formatTR = (num: number, decimals = 2) => num.toFixed(decimals).replace('.', ',');
@@ -99,33 +109,58 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   onExternalProductToEditHandled,
   externalPhotoToUse,
   onExternalPhotoToUseHandled,
+  prefilledBarcode,
+  onPrefilledBarcodeHandled,
 }) => {
+  const primarySectorKey = businessProfile?.primarySector || 'market';
+  const secondarySectors = businessProfile?.secondarySectors || [];
+  const flags = businessProfile?.featureFlags;
+  const showExcelTools = flags?.excelImport !== false;
+  const showLabelPrintBtn = flags?.labelPrint !== false;
+  const showVariantsEditor = flags?.productVariants !== false;
+  const showExpiryFields = flags?.expiryAlerts !== false;
+  const activeSector = useMemo(() => getSectorDefinition(primarySectorKey), [primarySectorKey]);
+  const sectorTheme = useMemo(() => getSectorTheme(primarySectorKey), [primarySectorKey]);
+  const sectorUx = useMemo(() => getSectorUxProfile(primarySectorKey), [primarySectorKey]);
+
   const [internalProducts, setInternalProducts] = useState<Product[]>(() =>
-    storageService.getProducts()
+    storageService.getProducts(primarySectorKey)
   );
-  const products = externalProducts ?? internalProducts;
+  const rawProducts = externalProducts ?? internalProducts;
   const setProducts = (next: Product[]) => {
     if (onProductsChange) onProductsChange(next);
     else setInternalProducts(next);
   };
 
-  const primarySectorKey = businessProfile?.primarySector || 'market';
-  const secondarySectors = businessProfile?.secondarySectors || [];
-  const activeSector = useMemo(() => getSectorDefinition(primarySectorKey), [primarySectorKey]);
-  const sectorTheme = useMemo(() => getSectorTheme(primarySectorKey), [primarySectorKey]);
-  const sectorUx = useMemo(() => getSectorUxProfile(primarySectorKey), [primarySectorKey]);
+  const sectorScopedProducts = useMemo(
+    () =>
+      filterProductsForSectors(
+        rawProducts,
+        primarySectorKey,
+        secondarySectors,
+        businessProfile?.hybridMode
+      ),
+    [rawProducts, primarySectorKey, secondarySectors, businessProfile?.hybridMode]
+  );
 
   const sectorCategories = useMemo(() => {
-    const base = getCombinedCategoriesForSectors(primarySectorKey, secondarySectors);
-    const extraFromCatalog = products
+    const base = getCombinedCategoriesForSectors(
+      primarySectorKey,
+      businessProfile?.hybridMode ? secondarySectors : []
+    );
+    const extraFromCatalog = sectorScopedProducts
       .map((p) => p.category)
       .filter((c) => c && !base.includes(c));
     return Array.from(new Set([...base, ...extraFromCatalog]));
-  }, [primarySectorKey, secondarySectors, products]);
+  }, [primarySectorKey, businessProfile?.hybridMode, secondarySectors, sectorScopedProducts]);
 
   const sectorCustomFields = useMemo(
-    () => getCombinedCustomFieldsForSectors(primarySectorKey, secondarySectors),
-    [primarySectorKey, secondarySectors]
+    () =>
+      getCombinedCustomFieldsForSectors(
+        primarySectorKey,
+        businessProfile?.hybridMode ? secondarySectors : []
+      ),
+    [primarySectorKey, businessProfile?.hybridMode, secondarySectors]
   );
 
   const sectorGalleryPhotos = useMemo(() => {
@@ -134,9 +169,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       businessProfile?.hybridMode ? secondarySectors : []
     );
   }, [primarySectorKey, businessProfile?.hybridMode, secondarySectors]);
-
-  const isMarketActive = primarySectorKey === 'market';
-  const [showAllSectors, setShowAllSectors] = useState(false);
 
   const createBlankProduct = (): Partial<Product> => {
     const defaultCategory = sectorCategories.find((c) => c !== 'KARMA') || 'KARMA';
@@ -193,10 +225,12 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   // Label Designer Modal
   const [selectedProductForLabel, setSelectedProductForLabel] = useState<Product | null>(null);
 
-  // CSV Import Modal
+  // CSV / Excel Import Modal & Camera Modals
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [csvContent, setCsvContent] = useState('');
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
+  const [isAddCameraBarcodeOpen, setIsAddCameraBarcodeOpen] = useState(false);
+  const [cameraPhotoTarget, setCameraPhotoTarget] = useState<'add' | 'edit' | null>(null);
 
   // Non-blocking toast
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
@@ -208,13 +242,41 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   };
 
   useEffect(() => {
-    setShowAllSectors(false);
     setSelectedCategory('Tümü');
     if (mode === 'add') {
-      setNewProductForm(createBlankProduct());
+      const blank = createBlankProduct();
+      if (prefilledBarcode && prefilledBarcode.trim()) {
+        blank.barcode = prefilledBarcode.trim();
+      }
+      setNewProductForm(blank);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, primarySectorKey]);
+
+  useEffect(() => {
+    if (mode === 'add' && prefilledBarcode && prefilledBarcode.trim()) {
+      setNewProductForm((prev) => ({ ...prev, barcode: prefilledBarcode.trim() }));
+    }
+  }, [mode, prefilledBarcode]);
+
+  // Listen for physical barcode scanner in Add Product mode -> fill real scanned barcode directly
+  useEffect(() => {
+    if (mode !== 'add' || isEditModalOpen) return;
+    const handleScanned = (code: string, symbology: string) => {
+      setNewProductForm((prev) => ({ ...prev, barcode: code }));
+      audioService.beepBarcode();
+      showToast(`Okunan barkod yazıldı: ${code} (${symbology})`, 'ok');
+    };
+    const detachHid = attachUniversalHidScannerListener({
+      allowInsideInputs: true,
+      onScan: (evt) => handleScanned(evt.code, evt.symbology),
+    });
+    const detachSerial = subscribeSerialScans((evt) => handleScanned(evt.code, evt.symbology));
+    return () => {
+      detachHid();
+      detachSerial();
+    };
+  }, [mode, isEditModalOpen]);
 
   useEffect(() => {
     if (externalProductToEdit) {
@@ -270,25 +332,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const now = new Date();
   const next7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-  const activeSectorSet = useMemo(
-    () =>
-      new Set([
-        primarySectorKey,
-        ...(businessProfile?.hybridMode ? secondarySectors : []),
-      ]),
-    [primarySectorKey, businessProfile?.hybridMode, secondarySectors]
-  );
-
-  const sectorScopedProducts = useMemo(() => {
-    if (isMarketActive || showAllSectors) return products;
-    return products.filter((p) => Boolean(p.sectorKey && activeSectorSet.has(p.sectorKey)));
-  }, [products, isMarketActive, showAllSectors, activeSectorSet]);
-
-  const sectorOnlyCount = useMemo(
-    () => products.filter((p) => Boolean(p.sectorKey && activeSectorSet.has(p.sectorKey))).length,
-    [products, activeSectorSet]
-  );
-
   const filteredProducts = sectorScopedProducts.filter((p) => {
     const matchesCategory = selectedCategory === 'Tümü' || p.category === selectedCategory;
     const query = searchQuery.trim().toLowerCase();
@@ -329,7 +372,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     costPrice: Number(draft.costPrice || 0),
     vatRate: (draft.vatRate as 1 | 10 | 20) || activeSector.defaultVatRate || 10,
     stock: Number(draft.stock || 0),
-    minStockAlert: Number(draft.minStockAlert || 5),
+    minStockAlert: Number(draft.minStockAlert ?? 5),
     expiryDate: draft.expiryDate || undefined,
     isWeighable: Boolean(draft.isWeighable),
     hasSerialImei: Boolean(draft.hasSerialImei),
@@ -339,6 +382,38 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     image: draft.image || undefined,
   });
 
+  const applyCapturedDataUrl = async (dataUrl: string, target: 'add' | 'edit') => {
+    let finalImageUrl = dataUrl;
+    const targetId = target === 'add' ? newProductForm.id : editingProduct?.id;
+    if (getAuthToken() && targetId) {
+      try {
+        const uploaded = await apiJson<{ ok: boolean; localPath?: string }>('/api/images/upload', {
+          method: 'POST',
+          body: JSON.stringify({
+            productId: targetId,
+            base64DataUrl: dataUrl,
+            setAsPrimary: true,
+          }),
+        });
+        if (uploaded?.localPath) {
+          finalImageUrl = uploaded.localPath;
+        }
+        if (target === 'edit') {
+          const imResp = await apiFetch(`/api/images/product/${encodeURIComponent(targetId)}`);
+          if (imResp.ok) setProductImagesPool(await imResp.json());
+        }
+      } catch {
+        // fallback cleanly to local compressed data URL
+      }
+    }
+
+    if (target === 'add') {
+      setNewProductForm((prev) => ({ ...prev, image: finalImageUrl }));
+    } else {
+      setEditingProduct((prev) => (prev ? { ...prev, image: finalImageUrl } : prev));
+    }
+  };
+
   const handleUploadPhoto = async (
     file: File | undefined,
     target: 'add' | 'edit'
@@ -346,36 +421,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     if (!file) return;
     try {
       const dataUrl = await resizeImageFileToDataUrl(file);
-      let finalImageUrl = dataUrl;
-
-      const targetId = target === 'add' ? newProductForm.id : editingProduct?.id;
-      if (getAuthToken() && targetId) {
-        try {
-          const uploaded = await apiJson<{ ok: boolean; localPath?: string }>('/api/images/upload', {
-            method: 'POST',
-            body: JSON.stringify({
-              productId: targetId,
-              base64DataUrl: dataUrl,
-              setAsPrimary: true,
-            }),
-          });
-          if (uploaded?.localPath) {
-            finalImageUrl = uploaded.localPath;
-          }
-          if (target === 'edit') {
-            const imResp = await apiFetch(`/api/images/product/${encodeURIComponent(targetId)}`);
-            if (imResp.ok) setProductImagesPool(await imResp.json());
-          }
-        } catch {
-          // fallback cleanly to local transparent PNG data URL
-        }
-      }
-
-      if (target === 'add') {
-        setNewProductForm((prev) => ({ ...prev, image: finalImageUrl }));
-      } else {
-        setEditingProduct((prev) => (prev ? { ...prev, image: finalImageUrl } : prev));
-      }
+      await applyCapturedDataUrl(dataUrl, target);
       audioService.clickKey();
       showToast('Şeffaf PNG ürün fotoğrafı yüklendi', 'ok');
     } catch {
@@ -412,7 +458,12 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       setNewSerialInput('');
       const snResp = await apiFetch(`/api/products/${encodeURIComponent(editingProduct.id)}/serials`);
       if (snResp.ok) setProductSerials(await snResp.json());
-      showToast('IMEI / Seri numarası stoğa eklendi', 'ok');
+      showToast(
+        isPhoneStoreSector(businessProfile?.primarySector)
+          ? 'IMEI / Seri numarası stoğa eklendi'
+          : 'Seri numarası stoğa eklendi',
+        'ok'
+      );
     } catch (err: any) {
       showToast(err?.message || 'Seri numarası eklenemedi', 'err');
     }
@@ -458,8 +509,10 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     }
 
     if (goToListAfter && onSwitchMode) {
+      onPrefilledBarcodeHandled?.();
       onSwitchMode('list');
     } else {
+      onPrefilledBarcodeHandled?.();
       setNewProductForm(createBlankProduct());
     }
   };
@@ -474,7 +527,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     audioService.clickKey();
 
     const fullProduct = buildFullProduct(editingProduct);
-    const exists = products.some((p) => p.id === fullProduct.id);
+    const exists = rawProducts.some((p) => p.id === fullProduct.id);
     const updated = exists
       ? storageService.updateProduct(fullProduct)
       : storageService.addProduct(fullProduct);
@@ -502,7 +555,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   };
 
   const handleExportCSV = () => {
-    const csv = storageService.exportProductsToCSV();
+    const csv = storageService.exportProductsToCSV(sectorScopedProducts);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -514,11 +567,89 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     showToast('Stok listesi CSV olarak indirildi', 'ok');
   };
 
+  const handleExportXLSX = () => {
+    const rows = sectorScopedProducts.map((p) => ({
+      id: p.id,
+      barcode: p.barcode,
+      pluCode: p.pluCode || '',
+      name: p.name,
+      brand: p.brand || '',
+      category: p.category,
+      unit: p.unit,
+      price: p.price,
+      costPrice: p.costPrice,
+      vatRate: p.vatRate,
+      stock: p.stock,
+      minStockAlert: p.minStockAlert,
+      expiryDate: p.expiryDate || '',
+      isWeighable: p.isWeighable ? 1 : 0,
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Urunler');
+    XLSX.writeFile(wb, `tg_pos_stok_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    showToast('Stok listesi Excel (.xlsx) olarak indirildi', 'ok');
+  };
+
+  const handleImportSpreadsheetFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.SheetNames[0];
+      if (!firstSheet) {
+        setCsvStatus('Hata: Excel dosyasında sayfa bulunamadı.');
+        return;
+      }
+      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[firstSheet]);
+      if (!rows.length) {
+        setCsvStatus('Hata: Dosyada içe aktarılacak ürün satırı yok.');
+        return;
+      }
+      let imported = 0;
+      let latestList = sectorScopedProducts;
+      for (const r of rows) {
+        const name = String(r.name || r['Ürün Adı'] || r.ad || '').trim();
+        const price = Number(r.price ?? r['Satış Fiyatı'] ?? r.fiyat ?? 0);
+        if (!name || price <= 0) continue;
+        const p = buildFullProduct({
+          id: r.id ? String(r.id) : `p-xl-${Date.now()}-${imported}`,
+          barcode: r.barcode ? String(r.barcode) : undefined,
+          pluCode: r.pluCode ? String(r.pluCode) : undefined,
+          name,
+          brand: r.brand ? String(r.brand) : undefined,
+          category: String(r.category || r.Kategori || 'KARMA'),
+          unit: (r.unit as UnitType) || 'piece',
+          price,
+          costPrice: Number(r.costPrice ?? price * 0.7),
+          vatRate: (Number(r.vatRate ?? 10) as 1 | 10 | 20) || 10,
+          stock: Number(r.stock ?? r.Stok ?? 10),
+          minStockAlert: Number(r.minStockAlert ?? 5),
+          expiryDate: r.expiryDate ? String(r.expiryDate) : undefined,
+          isWeighable: Boolean(r.isWeighable),
+        });
+        latestList = storageService.addProduct(p);
+        syncProductUpsertToServer(p);
+        imported++;
+      }
+      setProducts(latestList);
+      setCsvStatus(`Başarılı! Excel/CSV dosyasından ${imported} ürün içe aktarıldı.`);
+    } catch (err: any) {
+      setCsvStatus(`Hata: ${err?.message || 'Excel dosyası okunamadı.'}`);
+    }
+  };
+
   const handleImportCSV = () => {
-    const res = storageService.importProductsFromCSV(csvContent);
-    if (res.success) {
-      const next = storageService.getProducts();
-      setProducts(next);
+    const res = storageService.importProductsFromCSV(csvContent, primarySectorKey);
+    if (res.success && res.importedProducts) {
+      for (const raw of res.importedProducts) {
+        const full = buildFullProduct({
+          ...raw,
+          sectorKey: raw.sectorKey || primarySectorKey,
+        });
+        syncProductUpsertToServer(full);
+      }
+      setProducts(storageService.getProducts(primarySectorKey));
       setCsvStatus(`Başarılı! ${res.count} ürün içe aktarıldı.`);
       setTimeout(() => {
         setIsCsvModalOpen(false);
@@ -552,7 +683,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           leftContent={
             <span className="flex items-center gap-1.5">
               <Boxes className="w-4 h-4" />
-              <span>{mode === 'add' ? 'Yeni Ürün Ekleme' : `Ürün Listesi (${products.length} Kalem)`}</span>
+              <span>{mode === 'add' ? 'Yeni Ürün Ekleme' : `Ürün Listesi (${sectorScopedProducts.length} Kalem)`}</span>
             </span>
           }
         />
@@ -615,16 +746,26 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           <form onSubmit={(e) => handleSaveNewProduct(e, false)} className="space-y-2">
             {/* Live Card Preview + Transparent PNG Photo Selector */}
             <div className="bg-white border border-slate-400 rounded-sm shadow-sm overflow-hidden">
-              <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white font-extrabold text-[11px] px-2.5 py-1.5 flex items-center justify-between border-b border-blue-950">
-                <span>ÜRÜN KARTI ÖNİZLEME &amp; ŞEFFAF PNG FOTOĞRAF SEÇİMİ</span>
-                <button
-                  type="button"
-                  onClick={() => addFileInputRef.current?.click()}
-                  className="px-2 py-0.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
-                >
-                  <ImagePlus className="w-3 h-3" />
-                  <span>PNG / FOTOĞRAF YÜKLE</span>
-                </button>
+              <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white font-extrabold text-[11px] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 border-b border-blue-950">
+                <span>ÜRÜN KARTI ÖNİZLEME &amp; FOTOĞRAF SEÇİMİ</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCameraPhotoTarget('add')}
+                    className="px-2 py-0.5 rounded-sm bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>KAMERADAN ÇEK</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addFileInputRef.current?.click()}
+                    className="px-2 py-0.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3 h-3" />
+                    <span>GALERİDEN YÜKLE</span>
+                  </button>
+                </div>
                 <input
                   ref={addFileInputRef}
                   type="file"
@@ -876,8 +1017,18 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                         onChange={(e) =>
                           setNewProductForm({ ...newProductForm, barcode: e.target.value })
                         }
+                        placeholder="Okuyucu veya kamera ile tarayın..."
                         className="flex-1 min-w-0 py-1.5 px-2.5 rounded-sm bg-white border border-slate-400 font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-700"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setIsAddCameraBarcodeOpen(true)}
+                        title="Kamera ile Ürün Barkodu Okut"
+                        className="px-2 py-1.5 rounded-sm bg-slate-800 hover:bg-slate-900 border border-slate-950 font-bold text-[10px] text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        <ScanBarcode className="w-3.5 h-3.5" />
+                        <span>KAMERA</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -980,7 +1131,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className={`grid gap-2 ${showExpiryFields ? 'grid-cols-3' : 'grid-cols-2'}`}>
                   <div>
                     <label className="block text-slate-700 font-bold mb-0.5">Stok:</label>
                     <input
@@ -1013,18 +1164,59 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-slate-700 font-bold mb-0.5">SKT:</label>
+                  {showExpiryFields && (
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-0.5">SKT:</label>
+                      <input
+                        type="date"
+                        value={newProductForm.expiryDate || ''}
+                        onChange={(e) =>
+                          setNewProductForm({ ...newProductForm, expiryDate: e.target.value })
+                        }
+                        className="w-full py-1.5 px-2 rounded-sm bg-white border border-slate-400 font-mono text-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {showVariantsEditor && (
+                  <div className="p-2 bg-slate-50 border border-slate-300 rounded-sm space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="text-[11px] font-black text-slate-800">
+                        Ürün Varyantları (Beden / Renk / Gramaj):
+                      </label>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {['S, M, L, XL', '250g, 500g, 1kg', 'Siyah, Beyaz, Kırmızı'].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setNewProductForm((prev) => ({
+                                ...prev,
+                                attributes: { ...(prev.attributes || {}), variants: preset },
+                              }))
+                            }
+                            className="px-1.5 py-0.5 rounded bg-white border border-slate-300 hover:bg-blue-50 text-[9.5px] font-bold text-slate-700 cursor-pointer"
+                          >
+                            + {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
-                      type="date"
-                      value={newProductForm.expiryDate || ''}
+                      type="text"
+                      value={newProductForm.attributes?.variants || ''}
                       onChange={(e) =>
-                        setNewProductForm({ ...newProductForm, expiryDate: e.target.value })
+                        setNewProductForm({
+                          ...newProductForm,
+                          attributes: { ...(newProductForm.attributes || {}), variants: e.target.value },
+                        })
                       }
-                      className="w-full py-1.5 px-2 rounded-sm bg-white border border-slate-400 font-mono text-slate-900"
+                      placeholder="Virgülle ayırarak yazın (Örn: S, M, L, XL veya 250g, 500g)"
+                      className="w-full py-1.5 px-2.5 rounded-sm bg-white border border-slate-400 text-xs font-semibold text-slate-900"
                     />
                   </div>
-                </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-200">
                   <label className="flex items-center gap-1.5 cursor-pointer font-bold text-slate-800">
@@ -1054,7 +1246,11 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                       }
                       className="w-4 h-4 accent-purple-700"
                     />
-                    <span>IMEI / Seri No Takibi</span>
+                    <span>
+                      {isPhoneStoreSector(businessProfile?.primarySector)
+                        ? 'IMEI / Seri No Takibi'
+                        : 'Seri Numarası Takibi'}
+                    </span>
                   </label>
 
                   <label className="flex items-center gap-1.5 cursor-pointer font-bold text-slate-800">
@@ -1096,7 +1292,10 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
               <button
                 type="button"
-                onClick={() => setNewProductForm(createBlankProduct())}
+                onClick={() => {
+                  onPrefilledBarcodeHandled?.();
+                  setNewProductForm(createBlankProduct());
+                }}
                 className="py-2.5 px-2 rounded-sm bg-gradient-to-b from-[#7f1d1d] to-[#3b0404] hover:brightness-110 text-white font-extrabold text-[11px] sm:text-xs border border-red-950 shadow flex items-center justify-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 flex-shrink-0" />
@@ -1133,7 +1332,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           </div>
 
           {/* KPI Filter Cards */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className={`grid gap-1.5 ${showExpiryFields ? 'grid-cols-3' : 'grid-cols-2'}`}>
             <button
               type="button"
               onClick={() => setFilterMode('all')}
@@ -1144,7 +1343,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
               }`}
             >
               <span className="text-[10px] font-extrabold text-slate-600 uppercase block truncate">
-                {isMarketActive || showAllSectors ? 'TOPLAM ÜRÜN' : 'SEKTÖR ÜRÜNÜ'}
+                {primarySectorKey === 'market' ? 'TOPLAM ÜRÜN' : 'SEKTÖR ÜRÜNÜ'}
               </span>
               <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
                 {sectorScopedProducts.length}
@@ -1168,43 +1367,49 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setFilterMode('expiring')}
-              className={`p-2 rounded-sm border text-left transition-all cursor-pointer ${
-                filterMode === 'expiring'
-                  ? 'bg-amber-50 border-amber-700 ring-2 ring-amber-500/40 shadow'
-                  : 'bg-white border-slate-400 hover:bg-slate-50'
-              }`}
-            >
-              <span className="text-[10px] font-extrabold text-amber-800 uppercase flex items-center gap-1 truncate">
-                <Calendar className="w-3 h-3 flex-shrink-0" /> YAKLAŞAN SKT
-              </span>
-              <div className="text-lg sm:text-xl font-black text-amber-700 tabular-nums">
-                {expiringCount}
-              </div>
-            </button>
+            {showExpiryFields && (
+              <button
+                type="button"
+                onClick={() => setFilterMode('expiring')}
+                className={`p-2 rounded-sm border text-left transition-all cursor-pointer ${
+                  filterMode === 'expiring'
+                    ? 'bg-amber-50 border-amber-700 ring-2 ring-amber-500/40 shadow'
+                    : 'bg-white border-slate-400 hover:bg-slate-50'
+                }`}
+              >
+                <span className="text-[10px] font-extrabold text-amber-800 uppercase flex items-center gap-1 truncate">
+                  <Calendar className="w-3 h-3 flex-shrink-0" /> YAKLAŞAN SKT
+                </span>
+                <div className="text-lg sm:text-xl font-black text-amber-700 tabular-nums">
+                  {expiringCount}
+                </div>
+              </button>
+            )}
           </div>
 
           {/* Action Buttons Strip */}
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="rounded-sm bg-gradient-to-b from-[#0b238c] to-[#040e47] hover:brightness-110 text-white font-extrabold text-[11px] border border-[#1e3a8a] shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV AKTAR</span>
-            </button>
+          <div className={`grid gap-1.5 ${showExcelTools ? 'grid-cols-3' : 'grid-cols-1'}`}>
+            {showExcelTools && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportXLSX}
+                  className="rounded-sm bg-gradient-to-b from-[#0b238c] to-[#040e47] hover:brightness-110 text-white font-extrabold text-[11px] border border-[#1e3a8a] shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>EXCEL (.XLSX)</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setIsCsvModalOpen(true)}
-              className="rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] hover:brightness-110 text-white font-extrabold text-[11px] border border-orange-800 shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>CSV YÜKLE</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setIsCsvModalOpen(true)}
+                  className="rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] hover:brightness-110 text-white font-extrabold text-[11px] border border-orange-800 shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>EXCEL / CSV YÜKLE</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -1237,21 +1442,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             </div>
 
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-              {!isMarketActive && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllSectors((prev) => !prev)}
-                  className={`px-2 py-1 rounded-sm text-[10px] font-extrabold whitespace-nowrap border cursor-pointer transition-all ${
-                    showAllSectors
-                      ? 'bg-slate-800 text-white border-slate-900'
-                      : 'bg-blue-50 text-blue-900 border-blue-300 hover:bg-blue-100'
-                  }`}
-                >
-                  {showAllSectors
-                    ? `Tümü (${products.length})`
-                    : `Sektör (${sectorOnlyCount})`}
-                </button>
-              )}
               {['Tümü', ...sectorCategories].map((c) => (
                 <button
                   key={c}
@@ -1384,14 +1574,16 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
                         <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedProductForLabel(p)}
-                              title="Termal Etiket Yazdır"
-                              className="p-1 rounded-sm bg-orange-600 hover:bg-orange-500 text-white border border-orange-800 cursor-pointer"
-                            >
-                              <Printer className="w-3 h-3" />
-                            </button>
+                            {showLabelPrintBtn && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedProductForLabel(p)}
+                                title="Termal Etiket Yazdır"
+                                className="p-1 rounded-sm bg-orange-600 hover:bg-orange-500 text-white border border-orange-800 cursor-pointer"
+                              >
+                                <Printer className="w-3 h-3" />
+                              </button>
+                            )}
 
                             <button
                               type="button"
@@ -1472,18 +1664,28 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   )}
                 </div>
                 <div className="flex-1 min-w-0 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-slate-700">
                       {activeSector.name} Örnek Fotoğrafları:
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => editFileInputRef.current?.click()}
-                      className="px-2 py-1 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <ImagePlus className="w-3 h-3" />
-                      <span>PNG YÜKLE &amp; KİLİTLE</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCameraPhotoTarget('edit')}
+                        className="px-2 py-1 rounded-sm bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span>KAMERADAN ÇEK</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => editFileInputRef.current?.click()}
+                        className="px-2 py-1 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <ImagePlus className="w-3 h-3" />
+                        <span>PNG YÜKLE &amp; KİLİTLE</span>
+                      </button>
+                    </div>
                     <input
                       ref={editFileInputRef}
                       type="file"
@@ -1704,7 +1906,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className={`grid gap-3 ${showExpiryFields ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Stok:</label>
                   <input
@@ -1734,17 +1936,19 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">SKT:</label>
-                  <input
-                    type="date"
-                    value={editingProduct.expiryDate || ''}
-                    onChange={(e) =>
-                      setEditingProduct({ ...editingProduct, expiryDate: e.target.value })
-                    }
-                    className="w-full py-2 px-2 rounded-sm bg-white border border-slate-400 font-mono text-slate-900"
-                  />
-                </div>
+                {showExpiryFields && (
+                  <div>
+                    <label className="block text-slate-700 font-bold mb-1">SKT:</label>
+                    <input
+                      type="date"
+                      value={editingProduct.expiryDate || ''}
+                      onChange={(e) =>
+                        setEditingProduct({ ...editingProduct, expiryDate: e.target.value })
+                      }
+                      className="w-full py-2 px-2 rounded-sm bg-white border border-slate-400 font-mono text-slate-900"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Dynamic Sector Custom Fields inside Edit Modal */}
@@ -1806,19 +2010,27 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 </div>
               )}
 
-              {/* IMEI / Seri No Management Panel */}
+              {/* Seri No / IMEI Management Panel */}
               {editingProduct.hasSerialImei && (
                 <div className="p-2.5 bg-purple-50 border border-purple-300 rounded-sm space-y-2">
                   <div className="text-[11px] font-extrabold text-purple-950 flex items-center gap-1.5">
                     <Cpu className="w-3.5 h-3.5" />
-                    <span>IMEI / Seri Numarası &amp; Garanti Havuzu ({productSerials.length})</span>
+                    <span>
+                      {isPhoneStoreSector(editingProduct.sectorKey || businessProfile?.primarySector)
+                        ? `IMEI / Seri Numarası & Garanti Havuzu (${productSerials.length})`
+                        : `Seri Numarası & Garanti Havuzu (${productSerials.length})`}
+                    </span>
                   </div>
                   <div className="flex gap-1.5">
                     <input
                       type="text"
                       value={newSerialInput}
                       onChange={(e) => setNewSerialInput(e.target.value)}
-                      placeholder="IMEI veya Seri No girin..."
+                      placeholder={
+                        isPhoneStoreSector(editingProduct.sectorKey || businessProfile?.primarySector)
+                          ? 'IMEI veya Seri No girin...'
+                          : 'Seri numarası girin...'
+                      }
                       className="flex-1 py-1.5 px-2 rounded-sm bg-white border border-purple-400 font-mono font-bold"
                     />
                     <input
@@ -1859,6 +2071,45 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 </div>
               )}
 
+              {showVariantsEditor && (
+                <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-[11px] font-black text-slate-800">
+                      Ürün Varyantları (Beden / Renk / Gramaj):
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {['S, M, L, XL', '250g, 500g, 1kg', 'Siyah, Beyaz, Kırmızı'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              attributes: { ...(editingProduct.attributes || {}), variants: preset },
+                            })
+                          }
+                          className="px-1.5 py-0.5 rounded bg-white border border-slate-300 hover:bg-blue-50 text-[9.5px] font-bold text-slate-700 cursor-pointer"
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={editingProduct.attributes?.variants || ''}
+                    onChange={(e) =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        attributes: { ...(editingProduct.attributes || {}), variants: e.target.value },
+                      })
+                    }
+                    placeholder="Örn: S, M, L, XL veya 250g, 500g"
+                    className="w-full py-1.5 px-2.5 rounded-sm bg-white border border-slate-400 text-xs font-semibold text-slate-900"
+                  />
+                </div>
+              )}
+
               <div className="pt-2 border-t border-slate-300 flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
                   <input
@@ -1881,7 +2132,11 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                     }
                     className="w-4 h-4 accent-purple-700"
                   />
-                  <span>IMEI / Seri No Takibi</span>
+                  <span>
+                    {isPhoneStoreSector(editingProduct.sectorKey || businessProfile?.primarySector)
+                      ? 'IMEI / Seri No Takibi'
+                      : 'Seri Numarası Takibi'}
+                  </span>
                 </label>
 
                 <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800">
@@ -1952,7 +2207,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* CSV BULK IMPORT MODAL                                                 */}
+      {/* EXCEL (.XLSX) & CSV BULK IMPORT / EXPORT MODAL                        */}
       {/* ===================================================================== */}
       {isCsvModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
@@ -1960,7 +2215,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-b from-[#fb923c] to-[#ea580c] text-white border-b border-orange-900">
               <h2 className="text-sm font-extrabold flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>TOPLU ÜRÜN İÇE AKTAR (CSV)</span>
+                <span>TOPLU ÜRÜN İÇE / DIŞA AKTAR (EXCEL .XLSX &amp; CSV)</span>
               </h2>
               <button
                 type="button"
@@ -1971,16 +2226,41 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
               </button>
             </div>
 
-            <div className="p-4 space-y-3 text-xs">
-              <p className="text-slate-700 font-medium">
-                Excel veya CSV dosyanızın içeriğini yapıştırın (Başlıklar: id, barcode, pluCode, name, category, unit, price, costPrice, vatRate, stock):
-              </p>
+            <div className="p-4 space-y-3 text-xs overflow-y-auto">
+              <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-sm flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-black text-emerald-950">Excel (.xlsx / .xls) veya CSV Dosyası Seç</div>
+                  <div className="text-[11px] text-emerald-800">Doğrudan çalışma kitabından ürün kataloğunu içeri aktarın.</div>
+                </div>
+                <label className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer">
+                  <span>DOSYA SEÇ (.XLSX/.CSV)</span>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={(e) => handleImportSpreadsheetFile(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <p className="text-slate-700 font-medium">
+                  Veya CSV içeriğini doğrudan aşağıya yapıştırın:
+                </p>
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  className="px-2.5 py-1 rounded-sm bg-slate-200 hover:bg-slate-300 font-bold text-[11px] text-slate-900 cursor-pointer"
+                >
+                  CSV İndir
+                </button>
+              </div>
 
               <textarea
-                rows={8}
+                rows={6}
                 value={csvContent}
                 onChange={(e) => setCsvContent(e.target.value)}
-                placeholder={`id,barcode,pluCode,name,category,unit,price,costPrice,vatRate,stock,minStockAlert,expiryDate,isWeighable\np-999,869999901,150,"Organik Bal",BAKLİYAT,piece,250.00,180.00,10,20,5,2027-01-01,0`}
+                placeholder={`id,barcode,pluCode,name,category,unit,price,costPrice,vatRate,stock,minStockAlert,expiryDate,isWeighable\np-999,${activeSector.starterCatalog[0]?.barcode || '8699999000011'},,${`"${activeSector.starterCatalog[0]?.name || 'Örnek Ürün'}"`},${activeSector.starterCatalog[0]?.category || 'KARMA'},piece,${(activeSector.starterCatalog[0]?.price || 250).toFixed(2)},${(activeSector.starterCatalog[0]?.costPrice || 180).toFixed(2)},${activeSector.starterCatalog[0]?.vatRate || 20},20,5,,0`}
                 className="w-full p-3 rounded-sm bg-slate-50 border border-slate-400 font-mono text-[11px] text-slate-900 focus:outline-none focus:border-orange-600"
               />
 
@@ -2003,14 +2283,15 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 onClick={() => setIsCsvModalOpen(false)}
                 className="px-4 py-2 rounded-sm bg-white border border-slate-400 text-slate-900 font-extrabold text-xs cursor-pointer"
               >
-                İPTAL
+                KAPAT
               </button>
               <button
                 type="button"
                 onClick={handleImportCSV}
-                className="px-5 py-2 rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] text-white font-extrabold text-xs border border-orange-900 shadow cursor-pointer"
+                disabled={!csvContent.trim()}
+                className="px-5 py-2 rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] disabled:opacity-50 text-white font-extrabold text-xs border border-orange-900 shadow cursor-pointer"
               >
-                CSV&apos;Yİ İÇE AKTAR
+                METİNDEN İÇE AKTAR
               </button>
             </div>
           </div>
@@ -2025,6 +2306,33 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           onClose={() => setSelectedProductForLabel(null)}
         />
       )}
+
+      {/* Camera Barcode Scanner for Add Product */}
+      <CameraBarcodeModal
+        isOpen={isAddCameraBarcodeOpen}
+        title="Ürün Ekleme — Kamera ile Gerçek Barkod Okut"
+        onClose={() => setIsAddCameraBarcodeOpen(false)}
+        onDetected={(code, symbology) => {
+          setIsAddCameraBarcodeOpen(false);
+          setNewProductForm((prev) => ({ ...prev, barcode: code }));
+          audioService.beepBarcode();
+          showToast(`Kamera barkodu yazıldı: ${code} (${symbology})`, 'ok');
+        }}
+      />
+
+      {/* Camera Photo Capture for Add / Edit Product */}
+      <CameraPhotoModal
+        isOpen={cameraPhotoTarget !== null}
+        onClose={() => setCameraPhotoTarget(null)}
+        onCaptured={async (compressedDataUrl) => {
+          const target = cameraPhotoTarget;
+          setCameraPhotoTarget(null);
+          if (!target) return;
+          await applyCapturedDataUrl(compressedDataUrl, target);
+          audioService.clickKey();
+          showToast('Kameradan çekilen ürün fotoğrafı kaydedildi', 'ok');
+        }}
+      />
     </div>
   );
 };

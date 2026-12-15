@@ -210,7 +210,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                 required
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Örn: Hasan Yurt, Çınar Ekmek Fırını..."
+                placeholder="Örn: Hasan Yurt, Yıldız Ticaret Ltd..."
                 className="w-full py-2 px-3 rounded-sm bg-white border border-slate-400 text-slate-900 font-semibold"
               />
             </div>

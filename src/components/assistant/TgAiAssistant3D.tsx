@@ -90,8 +90,9 @@ async function processCharacterCutout(model: AssistantCharacterModel = 'model2')
   const promise = (async () => {
     const spec = MODEL_2_SPEC;
     const img = await loadImage(spec.src);
-    const w = img.naturalWidth;
-    const h = img.naturalHeight;
+    const scale = img.naturalHeight > 460 ? 460 / img.naturalHeight : 1;
+    const w = Math.max(120, Math.round(img.naturalWidth * scale));
+    const h = Math.max(180, Math.round(img.naturalHeight * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = w;

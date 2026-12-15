@@ -93,14 +93,38 @@ export interface Sale {
 
 export type ScaleProtocol =
   | 'CAS'
-  | 'TEM'
-  | 'DIKOMSAN'
-  | 'DESIS'
+  | 'ACLAS'
+  | 'DIGI'
+  | 'BIZERBA'
+  | 'DIBAL'
+  | 'ISHIDA'
+  | 'RONGTA'
   | 'METTLER_TOLEDO'
   | 'AVERY_BERKEL'
+  | 'DIKOMSAN'
+  | 'TEM'
+  | 'DESIS'
+  | 'BAYKON'
+  | 'ESIT'
+  | 'EPELSA'
+  | 'MARQUES'
+  | 'T_SCALE'
+  | 'JADEVER'
+  | 'OHAUS'
+  | 'SARTORIUS'
+  | 'KERN'
+  | 'DATALOGIC'
+  | 'HONEYWELL'
+  | 'ZEBRA_SCALE'
   | 'CUSTOM';
 
-export type ScaleMode = 'simulator' | 'real_serial' | 'usb_serial' | 'ethernet';
+export type ScaleMode = 'simulator' | 'real_serial' | 'usb_serial' | 'ethernet' | 'bluetooth';
+export type ScaleTransportType =
+  | 'ethernet_tcp'
+  | 'usb_serial'
+  | 'rs232_serial'
+  | 'bluetooth_spp'
+  | 'bluetooth_ble';
 export type PrinterConnectionType = 'browser_print' | 'ethernet_tcp' | 'usb_serial' | 'rs232_serial';
 
 export interface ScaleConfig {
@@ -121,6 +145,60 @@ export interface ScaleConfig {
   pollIntervalMs?: number;
   pollCommand?: string;
   usbVendorId?: string;
+  bluetoothDeviceName?: string;
+  bluetoothDeviceId?: string;
+}
+
+export interface ScaleProgrammingSettings {
+  barcodeFormat: 'EAN13_27' | 'EAN13_28' | 'EAN13_29' | 'EAN13_20' | 'CUSTOM';
+  departmentCode: string;
+  currencySymbol: 'TL' | 'TRY' | 'USD' | 'EUR';
+  priceDecimals: 2 | 3;
+  weightDecimals: 2 | 3;
+  defaultTareGrams: number;
+  defaultShelfLifeDays: number;
+  labelFormatId: number;
+  headerLine1: string;
+  headerLine2: string;
+  footerMessage: string;
+  autoPrintLabel: boolean;
+  autoZeroOnPowerOn: boolean;
+  beepOnKey: boolean;
+  autoPriceSync: boolean;
+  hotkeyPresetCount: number;
+  dateDisplayFormat: 'DD.MM.YYYY' | 'YYYY-MM-DD' | 'DD/MM/YY';
+}
+
+export interface ScaleProfileRecord {
+  id: string;
+  businessId: string;
+  name: string;
+  brand: string;
+  model: string;
+  connectionType: ScaleTransportType;
+  ipAddress: string;
+  tcpPort: number;
+  serialPort: string;
+  baudRate: number;
+  bluetoothAddress: string;
+  protocol: ScaleProtocol | string;
+  isActive: boolean;
+  settings: ScaleProgrammingSettings;
+  programmedItemsCount: number;
+  lastSyncedAt?: number | null;
+  lastStatus?: string | null;
+  lastError?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ScaleHotkeyAssignment {
+  keyNumber: number;
+  productId: string;
+  pluCode: string;
+  productName?: string;
+  unitPrice?: number;
+  labelOverride?: string;
 }
 
 export interface ScaleState {
@@ -247,6 +325,7 @@ export interface AuthUser {
   id: string;
   businessId: string;
   tenantId?: string;
+  licenseId?: string | null;
   username: string;
   fullName: string;
   role: UserRole;
@@ -263,6 +342,22 @@ export interface AuthUser {
   };
 }
 
+export interface LicenseStatusSummary {
+  licensed: boolean;
+  requiresRegistration: boolean;
+  status: 'available' | 'active' | 'suspended' | 'revoked' | 'unregistered';
+  licenseId?: string;
+  keyHint?: string;
+  plan?: 'ENTERPRISE_22' | 'PRO' | 'STANDARD' | 'PRO_SINGLE' | 'PRO_MULTI';
+  boundUsername?: string | null;
+  boundBusinessId?: string | null;
+  activatedAt?: number | null;
+  expiresAt?: number | null;
+  lastVerifiedAt?: number | null;
+  availablePoolCount?: number;
+  activeLicensesCount?: number;
+}
+
 export interface BusinessProfileState {
   businessId: string;
   businessName: string;
@@ -277,7 +372,8 @@ export interface BusinessProfileState {
   enabledModules: string[];
   menuOrder: string[];
   hiddenMenus: string[];
-  setupAnswers: Record<string, string | boolean | string[]>;
+  setupAnswers: Record<string, any>;
+  featureFlags?: Record<string, boolean>;
 }
 
 export interface DesktopPlatformInfo {

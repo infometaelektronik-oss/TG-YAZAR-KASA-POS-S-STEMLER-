@@ -4,10 +4,16 @@ import {
   UNIT_LABELS,
   getCombinedCategoriesForSectors,
   getSectorDefinition,
+  isPhoneStoreSector,
   SectorDefinition,
 } from '../../shared/sectorRegistry';
 import { BusinessProfileState, AuthUser } from '../../types/pos';
-import { apiJson, setAuthSession, getAuthToken, registerIsolatedTenant } from '../../services/apiClient';
+import {
+  apiJson,
+  setAuthSession,
+  getAuthToken,
+  registerIsolatedTenant,
+} from '../../services/apiClient';
 import { audioService } from '../../services/audioService';
 import { assistantEventBus } from '../../services/assistantEventBus';
 import {
@@ -74,6 +80,7 @@ const ICON_COMPONENTS: Record<string, React.ComponentType<{ className?: string }
 
 interface SectorSetupWizardProps {
   isOpen: boolean;
+  embedded?: boolean;
   mode?: 'entrance' | 'reconfigure_modal';
   requiresAdminSetup: boolean;
   initialProfile: BusinessProfileState;
@@ -85,6 +92,7 @@ interface SectorSetupWizardProps {
 
 export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
   isOpen,
+  embedded = false,
   mode,
   requiresAdminSetup,
   initialProfile,
@@ -134,10 +142,11 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
   const [phone, setPhone] = useState<string>(initialProfile.phone || '');
   const [address, setAddress] = useState<string>(initialProfile.address || '');
 
-  // Inline Initial Admin Setup & Multi-Tenant DB Isolation Mode
+  // Inline Initial Admin Setup & Multi-Tenant DB Isolation Mode (License Required)
   const [adminFullName, setAdminFullName] = useState('İşletme Yöneticisi');
-  const [adminUsername, setAdminUsername] = useState('admin');
+  const [adminUsername, setAdminUsername] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [tenantLicenseKey, setTenantLicenseKey] = useState('');
   const [useIsolatedTenantDb, setUseIsolatedTenantDb] = useState(false);
   const [provisionedTenantResult, setProvisionedTenantResult] = useState<{
     tenantId: string;
@@ -227,24 +236,27 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
   const formatSectorCapabilities = (sec: SectorDefinition) => {
     const parts: string[] = [];
     if (sec.hasScale) parts.push('Terazi/PLU');
-    if (sec.hasSerialImei) parts.push('IMEI/Seri');
+    if (sec.hasSerialImei) parts.push(isPhoneStoreSector(sec.key) ? 'IMEI/Seri' : 'Seri No');
     if (sec.hasExpiry) parts.push('SKT/Lot');
     if (sec.hasVariants) parts.push('Varyant');
     parts.push(`KDV %${sec.defaultVatRate}`);
     return parts.join(' · ');
   };
 
-  const handleFinish = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const applyWizardConfiguration = async () => {
     setErrorMsg(null);
     setSubmitting(true);
 
     try {
       let createdUser: AuthUser | undefined;
 
-      if (requiresAdminSetup && !getAuthToken()) {
-        if (!adminUsername.trim() || adminPassword.trim().length < 4) {
-          throw new Error('İlk yönetici kullanıcı adı ve en az 4 karakter şifre/PIN girmelisiniz.');
+      if (!getAuthToken()) {
+        if (!requiresAdminSetup) {
+          throw new Error('Devam etmek için önce kullanıcı adı, şifre ve lisans anahtarı ile giriş yapın.');
+        }
+
+        if (!adminUsername.trim() || adminPassword.trim().length < 6 || !tenantLicenseKey.trim()) {
+          throw new Error('Kullanıcı adı, en az 6 karakter şifre ve geçerli lisans anahtarı girmelisiniz.');
         }
 
         if (useIsolatedTenantDb) {
@@ -262,6 +274,7 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
             adminUsername: adminUsername.trim(),
             adminFullName: adminFullName.trim() || 'İşletme Yöneticisi',
             password: adminPassword,
+            licenseKey: tenantLicenseKey.trim().toUpperCase(),
           });
           setAuthSession(tenantRes.token, tenantRes.user);
           audioService.playSetupComplete();
@@ -281,10 +294,41 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
             username: adminUsername.trim(),
             fullName: adminFullName.trim() || 'İşletme Yöneticisi',
             password: adminPassword,
+            licenseKey: tenantLicenseKey.trim().toUpperCase(),
           }),
         });
         setAuthSession(setupRes.token, setupRes.user);
         createdUser = setupRes.user;
+      } else if (useIsolatedTenantDb) {
+        if (!adminUsername.trim() || adminPassword.trim().length < 6 || !tenantLicenseKey.trim()) {
+          throw new Error('İzole veritabanı oluşturmak için kullanıcı adı, en az 6 karakter şifre ve lisans anahtarı gerekir.');
+        }
+        const tenantRes = await registerIsolatedTenant({
+          businessName: businessName.trim() || 'TG POS İşletmem',
+          primarySector,
+          secondarySectors: hybridMode ? secondarySectors : [],
+          hybridMode,
+          theme: selectedTheme,
+          taxNumber: taxNumber.trim() || undefined,
+          phone: phone.trim() || undefined,
+          address: address.trim() || undefined,
+          setupAnswers,
+          seedStarterCatalog: seedStarterCatalog,
+          adminUsername: adminUsername.trim(),
+          adminFullName: adminFullName.trim() || 'İşletme Yöneticisi',
+          password: adminPassword,
+          licenseKey: tenantLicenseKey.trim().toUpperCase(),
+        });
+        setAuthSession(tenantRes.token, tenantRes.user);
+        audioService.playSetupComplete();
+        setProvisionedTenantResult({
+          tenantId: tenantRes.tenantId,
+          licenseKey: tenantRes.licenseKey,
+          profile: tenantRes.profile,
+          user: tenantRes.user,
+        });
+        setSubmitting(false);
+        return;
       }
 
       const updatedProfile = await apiJson<BusinessProfileState>('/api/business/profile', {
@@ -314,9 +358,14 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
     }
   };
 
+  const handleFinish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await applyWizardConfiguration();
+  };
+
   const shellClass =
     effectiveMode === 'entrance'
-      ? 'h-screen w-screen bg-[#f1f5f9] flex flex-col overflow-hidden text-slate-900 select-none'
+      ? `${embedded ? 'h-full w-full' : 'h-screen w-screen'} bg-[#f1f5f9] flex flex-col overflow-hidden text-slate-900 select-none`
       : 'fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
 
   const containerClass =
@@ -634,14 +683,25 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200">
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      data-testid="wizard-quick-apply-sector-btn"
+                      onClick={() => applyWizardConfiguration()}
+                      className="w-full py-2.5 px-4 rounded-sm bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{submitting ? 'Uygulanıyor...' : `${selectedDef.name} Sektörünü Hemen Aç`}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
                         audioService.playStepAdvance(true);
                         setStep(2);
                       }}
-                      className="w-full py-2.5 px-4 rounded-sm bg-[#061854] hover:bg-[#0b238c] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      className="w-full py-2 px-4 rounded-sm bg-[#061854] hover:bg-[#0b238c] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <span>İhtiyaç Sorularına Geç</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -944,49 +1004,19 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
                   </div>
                 </div>
 
-                {requiresAdminSetup && !getAuthToken() && (
+                {(requiresAdminSetup || !getAuthToken() || useIsolatedTenantDb) && (
                   <div className="bg-white border-2 border-[#061854] rounded-sm p-4 sm:p-5 space-y-3 text-xs">
-                    <div className="flex items-center gap-2 border-b border-slate-200 pb-2.5">
-                      <UserPlus className="w-4 h-4 text-[#061854]" />
-                      <div>
-                        <h2 className="text-sm font-extrabold text-slate-900">İlk Yönetici Hesabı Oluştur</h2>
-                        <p className="text-[11px] text-slate-600">
-                          Güvenlik ve rol bazlı yetkilendirme (RBAC) için ilk işletme yöneticisi hesabınızı tanımlayın.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block font-bold text-slate-700 mb-1">Ad Soyad *:</label>
-                        <input
-                          type="text"
-                          required
-                          value={adminFullName}
-                          onChange={(e) => setAdminFullName(e.target.value)}
-                          className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-bold text-slate-700 mb-1">Kullanıcı Adı *:</label>
-                        <input
-                          type="text"
-                          required
-                          value={adminUsername}
-                          onChange={(e) => setAdminUsername(e.target.value)}
-                          className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-white font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-bold text-slate-700 mb-1">Yönetici Şifresi / PIN *:</label>
-                        <input
-                          type="password"
-                          required
-                          minLength={4}
-                          value={adminPassword}
-                          onChange={(e) => setAdminPassword(e.target.value)}
-                          placeholder="En az 4 karakter"
-                          className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-[#fffcd6] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
+                    <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <UserPlus className="w-4 h-4 text-[#061854]" />
+                        <div>
+                          <h2 className="text-sm font-extrabold text-slate-900">
+                            Yerel Bilgisayar Veritabanı &amp; Lisanslı Yönetici Erişimi
+                          </h2>
+                          <p className="text-[11px] text-slate-600">
+                            İsterseniz mevcut lisanslı veritabanınızla devam edin, isterseniz yeni bir lisans anahtarıyla izole yerel kiracı DB oluşturun.
+                          </p>
+                        </div>
                       </div>
                     </div>
 
@@ -1002,13 +1032,61 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
                       />
                       <div>
                         <div className="font-extrabold text-slate-900">
-                          Fiziksel İzole Çoklu Kiracı Veritabanı Oluştur (ten_...)
+                          Yerel Bilgisayarda Fiziksel İzole Veritabanı Oluştur (ten_...)
                         </div>
                         <div className="text-[11px] text-slate-600 mt-0.5">
-                          İşaretlendiğinde bu mağaza için tamamen ayrı bir SQLite veritabanı dosyası ve HKDF/AES-256-GCM şifreleme tuzu üretilir; veriler diğer işletmelerden fiziksel olarak ayrılır.
+                          İşaretlendiğinde bu mağaza için yerel bilgisayarınızda tamamen ayrı bir SQLite veritabanı dosyası ve AES-256-GCM şifreleme tuzu üretilir; yeni işletme lisansı gerekir.
                         </div>
                       </div>
                     </label>
+
+                    {(useIsolatedTenantDb || !getAuthToken()) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Ad Soyad *:</label>
+                          <input
+                            type="text"
+                            required
+                            value={adminFullName}
+                            onChange={(e) => setAdminFullName(e.target.value)}
+                            className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Kullanıcı Adı *:</label>
+                          <input
+                            type="text"
+                            required
+                            value={adminUsername}
+                            onChange={(e) => setAdminUsername(e.target.value)}
+                            className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-white font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Yönetici Şifresi *:</label>
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={adminPassword}
+                            onChange={(e) => setAdminPassword(e.target.value)}
+                            placeholder="En az 6 karakter"
+                            className="w-full py-2 px-2.5 rounded-sm border border-slate-300 bg-[#fffcd6] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">Lisans Anahtarı *:</label>
+                          <input
+                            type="text"
+                            required
+                            value={tenantLicenseKey}
+                            onChange={(e) => setTenantLicenseKey(e.target.value.toUpperCase())}
+                            placeholder="TGPOS-XXXX-..."
+                            className="w-full py-2 px-2.5 rounded-sm border border-amber-500 bg-amber-50 font-mono font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

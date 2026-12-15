@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { getDb } from '../db/connection.ts';
+import { getActiveSectorSqlFilter } from '../pos/businessService.ts';
 
 export interface AssistantInsightResult {
   answer: string;
@@ -19,23 +20,24 @@ function gatherBusinessSnapshot(businessId: string) {
     )
     .get(businessId) as any;
 
+  const sectorFilter = getActiveSectorSqlFilter(businessId);
   const lowStock = db
     .prepare(
       `SELECT id, name, barcode, category_name, stock, min_stock_alert, price, cost_price
        FROM products
-       WHERE business_id = ? AND status = 'active' AND stock <= min_stock_alert
+       WHERE business_id = ? AND status = 'active' AND stock <= min_stock_alert AND ${sectorFilter.sqlClause}
        ORDER BY (stock - min_stock_alert) ASC LIMIT 12`
     )
-    .all(businessId) as any[];
+    .all(businessId, ...sectorFilter.params) as any[];
 
   const slowOrNegativeMargin = db
     .prepare(
       `SELECT name, price, cost_price, stock, category_name
        FROM products
-       WHERE business_id = ? AND status = 'active' AND cost_price > 0 AND price <= cost_price * 1.1
+       WHERE business_id = ? AND status = 'active' AND cost_price > 0 AND price <= cost_price * 1.1 AND ${sectorFilter.sqlClause}
        LIMIT 10`
     )
-    .all(businessId) as any[];
+    .all(businessId, ...sectorFilter.params) as any[];
 
   const topSellers = db
     .prepare(
@@ -58,13 +60,17 @@ function gatherBusinessSnapshot(businessId: string) {
   const expiringSoon = db
     .prepare(
       `SELECT name, expiry_date, stock FROM products
-       WHERE business_id = ? AND status = 'active' AND expiry_date IS NOT NULL AND expiry_date != ''
+       WHERE business_id = ? AND status = 'active' AND expiry_date IS NOT NULL AND expiry_date != '' AND ${sectorFilter.sqlClause}
        ORDER BY expiry_date ASC LIMIT 8`
     )
-    .all(businessId) as any[];
+    .all(businessId, ...sectorFilter.params) as any[];
 
   const totalProducts = (
-    db.prepare("SELECT COUNT(*) as c FROM products WHERE business_id = ? AND status = 'active'").get(businessId) as any
+    db
+      .prepare(
+        `SELECT COUNT(*) as c FROM products WHERE business_id = ? AND status = 'active' AND ${sectorFilter.sqlClause}`
+      )
+      .get(businessId, ...sectorFilter.params) as any
   ).c;
 
   return {

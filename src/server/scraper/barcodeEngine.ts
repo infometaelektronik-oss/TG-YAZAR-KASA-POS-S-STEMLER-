@@ -95,7 +95,10 @@ export function validateAndNormalizeBarcode(raw?: string | null): BarcodeValidat
   return { raw, cleaned, format, isValid: true };
 }
 
-export function findProductByBarcode(barcode: string): {
+export function findProductByBarcode(
+  barcode: string,
+  businessId?: string
+): {
   id: string;
   name: string;
   normalized_name: string;
@@ -108,6 +111,18 @@ export function findProductByBarcode(barcode: string): {
   cost_price: number;
 } | undefined {
   const db = getDb();
+  if (businessId) {
+    return db
+      .prepare(
+        `SELECT p.id, p.name, p.normalized_name, p.brand, p.weight_value, p.weight_unit,
+                p.package_count, p.category_name, p.price, p.cost_price
+         FROM product_barcodes pb
+         JOIN products p ON p.id = pb.product_id
+         WHERE pb.barcode = ? AND p.business_id = ?
+         LIMIT 1`
+      )
+      .get(barcode, businessId) as any;
+  }
   return db
     .prepare(
       `SELECT p.id, p.name, p.normalized_name, p.brand, p.weight_value, p.weight_unit,

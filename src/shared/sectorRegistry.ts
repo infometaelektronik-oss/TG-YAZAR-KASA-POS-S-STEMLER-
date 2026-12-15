@@ -73,7 +73,7 @@ export const SYSTEM_MODULES_21: ModuleDefinition[] = [
   { id: 'mod_printer', order: 3, title: 'Yazıcı ve Fiş Ayarları', shortLabel: 'Yazıcı & Fiş', description: 'ESC/POS 58/80mm termal yazıcı, çekmece tetikleme ve fiş şablonu', category: 'hardware' },
   { id: 'mod_barcode', order: 4, title: 'Barkod ve Ürün Kimlik Ayarları', shortLabel: 'Barkod & Varyant', description: 'EAN-13/8, UPC, PLU, MPN, varyant ve koli/paket dönüşüm kuralları', category: 'core' },
   { id: 'mod_payment', order: 5, title: 'Ödeme ve Kasa Ayarları', shortLabel: 'Ödeme & Vardiya', description: 'Vardiya aç/kapa, kasa giriş/çıkış, iade/indirim limitleri ve ödeme türleri', category: 'operations' },
-  { id: 'mod_inventory', order: 6, title: 'Stok ve Depo Yönetimi', shortLabel: 'Stok & Depo', description: 'Çoklu depo, transfer, stok sayım, fire/zayiat, IMEI/Seri/SKT takibi', category: 'operations' },
+  { id: 'mod_inventory', order: 6, title: 'Stok ve Depo Yönetimi', shortLabel: 'Stok & Depo', description: 'Çoklu depo, transfer, stok sayım, fire/zayiat, Seri No/IMEI/SKT takibi', category: 'operations' },
   { id: 'mod_scraper', order: 7, title: 'TG Smart Scraper ve Yapay Zekâ', shortLabel: 'Smart Scraper', description: 'Sektörel ürün keşfi, görsel eşleştirme, fiyat istihbaratı ve otomasyon', category: 'growth' },
   { id: 'mod_reports', order: 8, title: 'Raporlama ve İş Zekâsı (BI)', shortLabel: 'Rapor & BI', description: 'Kâr marjı, kategori/marka cirosu, kasiyer performansı, Z raporu ve CSV', category: 'operations' },
   { id: 'mod_security', order: 9, title: 'Kullanıcılar ve Güvenlik Merkezi', shortLabel: 'Kullanıcı & RBAC', description: 'Rol matrisi, kasiyer/depo/muhasebe yetkileri, oturum ve güvenlik duvarı', category: 'governance' },
@@ -302,7 +302,7 @@ export const SECTOR_DEFINITIONS: SectorDefinition[] = [
   {
     key: 'electronics',
     name: 'Elektronik',
-    shortDesc: 'IMEI/Seri numarası, garanti süresi, model kodu ve teknik özellik yönetimi.',
+    shortDesc: 'Seri numarası, garanti süresi, model kodu ve teknik özellik yönetimi.',
     iconName: 'Cpu',
     hasScale: false,
     hasPlu: false,
@@ -320,7 +320,7 @@ export const SECTOR_DEFINITIONS: SectorDefinition[] = [
       { key: 'cihazDurum', label: 'Ürün Durumu', type: 'select', options: ['Sıfır (Kapalı Kutu)', 'Outlet / Teşhir', 'Yenilenmiş'] },
     ],
     setupQuestions: [
-      { id: 'tracksSerial', question: 'IMEI veya seri numarası takibi yapılacak mı?', type: 'boolean', defaultValue: true },
+      { id: 'tracksSerial', question: 'Seri numarası takibi yapılacak mı?', type: 'boolean', defaultValue: true },
       { id: 'tracksWarranty', question: 'Garanti süresi ve teknik servis takibi olsun mu?', type: 'boolean', defaultValue: true },
       { id: 'sellsRefurbished', question: 'İkinci el veya yenilenmiş ürün satılıyor mu?', type: 'boolean', defaultValue: false },
     ],
@@ -698,7 +698,7 @@ export const SECTOR_DEFINITIONS: SectorDefinition[] = [
     hasMultiUnit: false,
     allowedUnits: ['piece', 'set', 'pack'],
     defaultVatRate: 20,
-    posCategories: ['KARMA', 'TOPLAR & EKİPMAN', 'SPOR GİYİM', 'KAMP & OUTDOOR', 'FİTNESS', 'AKSESUAR', 'BESİN', 'ÇANTA'],
+    posCategories: ['KARMA', 'TOPLAR & EKİPMAN', 'SPOR GİYİM', 'KAMP & OUTDOOR', 'FİTNESS', 'AKSESUAR', 'AYAKKABI', 'ÇANTA'],
     customFields: [{ key: 'brans', label: 'Branş', type: 'select', options: ['Futbol', 'Voleybol', 'Fitness', 'Kamp', 'Koşu'] }],
     setupQuestions: [{ id: 'tracksVariants', question: 'Beden ve ekipman boyutu varyantları aktif olsun mu?', type: 'boolean', defaultValue: true }],
     recommendedMenus: DEFAULT_SIDEBAR_ORDER,
@@ -776,7 +776,7 @@ export const SECTOR_DEFINITIONS: SectorDefinition[] = [
     hasMultiUnit: true,
     allowedUnits: ['piece', 'pack', 'box', 'kg', 'liter', 'm', 'm2', 'set'],
     defaultVatRate: 20,
-    posCategories: ['KARMA', 'GENEL', 'İÇECEK', 'AKSESUAR', 'SARF', 'SETLER', 'HİZMET', 'DİĞER'],
+    posCategories: ['KARMA', 'GENEL', 'EKİPMAN', 'AKSESUAR', 'SARF', 'SETLER', 'HİZMET', 'DİĞER'],
     customFields: [{ key: 'ozelNot', label: 'Özel Özellik / Not', type: 'text', placeholder: 'Model, ölçü vb.' }],
     setupQuestions: [
       { id: 'usesScale', question: 'Terazi desteği etkinleştirilsin mi?', type: 'boolean', defaultValue: false },
@@ -929,3 +929,130 @@ export function getGalleryPhotosForSectors(
     return allowed.some((sec) => activeSet.has(sec));
   });
 }
+
+export function isPhoneStoreSector(sectorKey?: string): boolean {
+  return sectorKey === 'phone_computer';
+}
+
+export function getSerialTrackingLabel(sectorKey?: string): string {
+  return isPhoneStoreSector(sectorKey) ? 'IMEI / Seri No' : 'Seri Numarası';
+}
+
+export function getSerialTrackingShortLabel(sectorKey?: string): string {
+  return isPhoneStoreSector(sectorKey) ? 'IMEI' : 'Seri No';
+}
+
+export interface SectorFeatureToggleDef {
+  key: string;
+  label: string;
+  group: 'Stok & Ürün' | 'Satış & Kasa' | 'Rapor & Yönetim' | 'Yapay Zekâ & Donanım' | 'Esnaf Kolay Mod';
+  description: string;
+}
+
+export const SECTOR_FEATURE_TOGGLES: SectorFeatureToggleDef[] = [
+  { key: 'criticalStockVoice', label: 'Kritik Stok Sesli Uyarı', group: 'Stok & Ürün', description: 'Stok eşik altına düşünce sesli uyar (ör. süt azaldı, 5 adet kaldı)' },
+  { key: 'expiryAlerts', label: 'Son Kullanma Tarihi (SKT) Takibi', group: 'Stok & Ürün', description: 'SKT yaklaşan ürünler için canlı liste ve uyarı' },
+  { key: 'autoPoSuggestions', label: 'Tedarikçi Otomatik Sipariş Listesi', group: 'Stok & Ürün', description: 'Azalan ürünlerden otomatik satın alma taslağı üretir' },
+  { key: 'productVariants', label: 'Ürün Varyantları (Beden / Renk / Gramaj)', group: 'Stok & Ürün', description: 'Ürün kartlarında varyant seçeneklerini açar' },
+  { key: 'scaleSupport', label: 'Tartılı Ürün & Terazi Desteği', group: 'Stok & Ürün', description: 'RS-232 / USB / Ethernet terazi ve 27/28 barkodları' },
+  { key: 'excelImport', label: 'Excel (.xlsx) Toplu Ürün Aktarımı', group: 'Stok & Ürün', description: 'Excel ve CSV dosyalarından toplu katalog yükleme' },
+  { key: 'labelPrint', label: 'Ürün & Raf Etiketi Basımı', group: 'Stok & Ürün', description: 'Termal ürün ve raf fiyat etiketi tasarımcısı' },
+  { key: 'creditCari', label: 'Veresiye ve Cari Hesap Takibi', group: 'Satış & Kasa', description: 'Müşteri bazında borç ve tahsilat geçmişi' },
+  { key: 'splitTender', label: 'Çoklu Ödeme (Parçalı Nakit + Kart)', group: 'Satış & Kasa', description: 'Tek fişte nakit, kart ve veresiyeyi bölme' },
+  { key: 'holdCart', label: 'Satış Askıya Alma', group: 'Satış & Kasa', description: 'Açık sepeti bekletip sonra devam ettirme' },
+  { key: 'refundExchange', label: 'Ürün İade & Değişim', group: 'Satış & Kasa', description: 'Kasada negatif iade fişi ve stok iadesi' },
+  { key: 'campaigns', label: 'Kampanya & İndirim Kuralları', group: 'Satış & Kasa', description: 'Yüzdesel/sepet/2 Al 1 Öde indirimleri' },
+  { key: 'loyaltyPoints', label: 'Müşteri Sadakat Puanı', group: 'Satış & Kasa', description: 'Satıştan puan kazanma ve harcama' },
+  { key: 'customerDisplay', label: 'Canlı Müşteri Ekranı (VFD / İkinci Ekran)', group: 'Satış & Kasa', description: 'Müşteriye dönük canlı sepet ve para üstü ekranı' },
+  { key: 'eInvoice', label: 'E-Fatura & E-Arşiv Bağlantısı', group: 'Satış & Kasa', description: 'Entegratör taslak kuyruğu ve kesim' },
+  { key: 'qrDigitalReceipt', label: 'QR Kodlu Dijital Fiş', group: 'Satış & Kasa', description: 'Fiş üstünde müşteri telefonu için QR linki üretir' },
+  { key: 'expenses', label: 'Gider Takibi', group: 'Rapor & Yönetim', description: 'İşletme giderleri ve kâr-zarar mahsup kaydı' },
+  { key: 'cashCount', label: 'Kasa Açılış / Kapanış Sayımı', group: 'Rapor & Yönetim', description: 'Vardiya başlangıç/bitiş sayım ve fark takibi' },
+  { key: 'cashierPerformance', label: 'Kasiyer Performans Raporu', group: 'Rapor & Yönetim', description: 'Kasiyer ciro, fiş adedi ve iptal/iade özeti' },
+  { key: 'multiBranch', label: 'Çoklu Şube Yönetimi', group: 'Rapor & Yönetim', description: 'Şubeler arası stok ve satış konsolidasyonu' },
+  { key: 'accountingExport', label: 'Muhasebe Programlarına Veri Aktarımı', group: 'Rapor & Yönetim', description: 'CSV/XML formatında yevmiye/satış ihracı' },
+  { key: 'remoteSummary', label: 'Uzaktan Rapor İzleme', group: 'Rapor & Yönetim', description: 'Web ve mobil özet ciro erişimi' },
+  { key: 'offlineSync', label: 'Çevrimdışı Çalışma & Senkronizasyon', group: 'Rapor & Yönetim', description: 'İnternet kesintisinde satış alıp sonra aktarma' },
+  { key: 'aiSalesAnalysis', label: 'AI Satış Analizi & Sesli Soru-Cevap', group: 'Yapay Zekâ & Donanım', description: 'Ölü stok, en çok satan ve sipariş tavsiyesi' },
+  { key: 'aiSmartPricing', label: 'AI Akıllı Fiyat Önerisi', group: 'Yapay Zekâ & Donanım', description: 'Scraper piyasa fiyatı + maliyete göre öneri' },
+  { key: 'anomalyDetection', label: 'Kasa Güvenlik Anomalisi & Kamera Eşleştirme', group: 'Yapay Zekâ & Donanım', description: 'Şüpheli iptal/indirim/çekmece açma + kamera karesi' },
+  { key: 'onlineOrders', label: 'Online Sipariş Entegrasyonu (Yemeksepeti/Trendyol/Getir)', group: 'Yapay Zekâ & Donanım', description: 'Dış siparişleri POS ve stoka otomatik düşürme' },
+  { key: 'whatsappOptIn', label: 'KVKK Onaylı WhatsApp Bildirimi', group: 'Yapay Zekâ & Donanım', description: 'İzin veren müşterilere fiş/hatırlatma mesajı' },
+  { key: 'scaleAutoPluSync', label: 'Etiketli Terazi Otonom PLU Senkronu', group: 'Yapay Zekâ & Donanım', description: 'Fiyat değişince Ethernet teraziyi otomatik günceller' },
+  { key: 'remoteSupport', label: 'Geliştirici Uzaktan Destek İzni', group: 'Esnaf Kolay Mod', description: 'Müşteri onayıyla tek kullanımlık destek oturum kodu' },
+];
+
+export function getDefaultFeatureFlagsForSector(sectorKey: string): Record<string, boolean> {
+  const sec = getSectorDefinition(sectorKey);
+  const flags: Record<string, boolean> = {};
+  for (const item of SECTOR_FEATURE_TOGGLES) {
+    flags[item.key] = true;
+  }
+  flags.scaleSupport = sec.hasScale;
+  flags.scaleAutoPluSync = sec.hasScale || sec.hasPlu;
+  flags.expiryAlerts = sec.hasExpiry;
+  flags.productVariants = sec.hasVariants || ['clothing', 'shoes_bags', 'perfumery', 'cosmetics', 'electronics', 'phone_computer', 'furniture'].includes(sec.key);
+  flags.onlineOrders = ['market', 'food_beverage', 'deli', 'butcher', 'greengrocer', 'pet_shop', 'gifts', 'pharmacy_otc'].includes(sec.key);
+  return flags;
+}
+
+export function getActiveSectorsForProfile(
+  primarySector?: string | null,
+  secondarySectors: string[] = [],
+  hybridMode?: boolean
+): string[] {
+  const primary = (primarySector || 'market').trim() || 'market';
+  const useSecondary =
+    hybridMode !== false && Array.isArray(secondarySectors) && secondarySectors.length > 0;
+  if (!useSecondary) return [primary];
+  return Array.from(new Set([primary, ...secondarySectors.filter((s) => Boolean(s && s.trim()))]));
+}
+
+export function isProductAllowedInSectors(
+  product: { sectorKey?: string | null; sector_key?: string | null },
+  activeSectors: string[]
+): boolean {
+  const allowed = new Set(activeSectors.length > 0 ? activeSectors : ['market']);
+  const rawSector = (product.sectorKey ?? product.sector_key ?? '').toString().trim();
+  const effectiveSector = rawSector || 'market';
+  return allowed.has(effectiveSector);
+}
+
+export function filterProductsForSectors<
+  T extends { sectorKey?: string | null; sector_key?: string | null }
+>(
+  products: T[],
+  primarySector?: string | null,
+  secondarySectors: string[] = [],
+  hybridMode?: boolean
+): T[] {
+  const activeSectors = getActiveSectorsForProfile(primarySector, secondarySectors, hybridMode);
+  return products.filter((p) => isProductAllowedInSectors(p, activeSectors));
+}
+
+export function getStarterProductsForSector(sectorKey: string = 'market'): Product[] {
+  const sec = getSectorDefinition(sectorKey);
+  return sec.starterCatalog.map((item) => ({
+    id: item.id,
+    sectorKey: sec.key,
+    barcode: item.barcode,
+    pluCode: item.pluCode,
+    name: item.name,
+    brand: item.brand,
+    category: item.category,
+    unit: item.unit,
+    price: item.price,
+    costPrice: item.costPrice,
+    vatRate: item.vatRate,
+    stock: item.stock,
+    minStockAlert: item.minStockAlert,
+    isWeighable: item.isWeighable,
+    hasSerialImei: item.hasSerialImei,
+    hasLotTracking: item.hasLotTracking,
+    attributes: item.attributes || {},
+    favorite: true,
+    image: item.image,
+  }));
+}
+
+

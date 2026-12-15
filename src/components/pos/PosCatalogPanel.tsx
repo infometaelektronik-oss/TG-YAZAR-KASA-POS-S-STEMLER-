@@ -5,6 +5,8 @@ import { audioService } from '../../services/audioService';
 import {
   ALL_PRODUCT_GALLERY_PHOTOS,
   MARKET_CLASSIC_CATEGORIES,
+  filterProductsForSectors,
+  isPhoneStoreSector,
 } from '../../shared/sectorRegistry';
 import { getSectorTheme } from '../../shared/sectorThemes';
 import { getSectorUxProfile } from '../../shared/sectorUxProfiles';
@@ -93,7 +95,6 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
   searchQuery = '',
   onProductClick,
 }) => {
-  const [showAllSectors, setShowAllSectors] = React.useState(false);
   const [activeQuickFilter, setActiveQuickFilter] = React.useState<string>('');
 
   const resolvedPrimarySector = primarySector || activeSectors?.[0] || 'market';
@@ -108,26 +109,22 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
 
   const sectorsKey = (activeSectors || []).join(',');
   React.useEffect(() => {
-    setShowAllSectors(false);
     setActiveQuickFilter('');
   }, [sectorsKey]);
 
   const categoryList =
     categories && categories.length > 0 ? categories : MARKET_CLASSIC_CATEGORIES;
 
-  const isMarketActive =
-    !activeSectors || activeSectors.length === 0 || activeSectors.includes('market');
-
-  const sectorScopedProducts = React.useMemo(() => {
-    if (isMarketActive) return products;
-    return products.filter((p) => !p.sectorKey || activeSectors!.includes(p.sectorKey));
-  }, [products, activeSectors, isMarketActive]);
-
-  const hasOtherSectorProducts = !isMarketActive && products.length > sectorScopedProducts.length;
-  const activeProductPool =
-    !isMarketActive && !showAllSectors && sectorScopedProducts.length > 0
-      ? sectorScopedProducts
-      : products;
+  const activeProductPool = React.useMemo(
+    () =>
+      filterProductsForSectors(
+        products,
+        resolvedPrimarySector,
+        activeSectors || [],
+        Boolean(activeSectors && activeSectors.length > 1)
+      ),
+    [products, resolvedPrimarySector, activeSectors]
+  );
 
   const filteredProducts = activeProductPool.filter((p) => {
     const matchesCat = matchesPosCategory(p, selectedCategory);
@@ -147,7 +144,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
     if (fq) {
       if (fq === 'kg:') matchesQuick = Boolean(p.isWeighable || p.unit === 'kg');
       else if (fq === 'plu:') matchesQuick = Boolean(p.pluCode);
-      else if (fq === 'imei:') matchesQuick = Boolean(p.hasSerialImei);
+      else if (fq === 'imei:' || fq === 'serial:') matchesQuick = Boolean(p.hasSerialImei);
       else if (fq === 'low:') matchesQuick = p.stock <= p.minStockAlert;
       else {
         const lowFq = fq.toLowerCase();
@@ -188,7 +185,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
       data-sector-key={sectorTheme.key}
       className="flex-1 min-w-0 flex gap-1 overflow-hidden h-full"
     >
-      {/* ZONE 3: ORTA-SAĞ DİKEY KATEGORİ SEKMELERİ SÜTUNU (Sektör Temalı) */}
+      {/* ZONE 3: ORTA-SAĞ DİKEY KATEGORİ SEKMELERİ SÜTUNU (Midnight Navy & Emerald) */}
       <div className="w-[96px] sm:w-[116px] lg:w-[126px] flex flex-col gap-1 h-full flex-shrink-0 overflow-y-auto scrollbar-none">
         {categoryList.map((cat) => {
           const isSelected = selectedCategory === cat;
@@ -206,12 +203,12 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                 background: isKarma
                   ? sectorTheme.categoryKarmaGradient
                   : sectorTheme.categoryTabGradient,
-                borderColor: isSelected ? '#ffffff' : sectorTheme.categoryTabBorder,
+                borderColor: isSelected ? '#38bdf8' : sectorTheme.categoryTabBorder,
               }}
-              className={`flex-1 min-h-[40px] px-1.5 rounded-sm font-extrabold text-[11px] sm:text-xs tracking-tight text-white border shadow-sm cursor-pointer transition-all active:scale-[0.97] flex items-center justify-center text-center leading-tight ${
+              className={`flex-1 min-h-[40px] px-1.5 rounded-md font-extrabold text-[11px] sm:text-xs tracking-tight text-white border shadow-sm cursor-pointer transition-all active:scale-[0.97] flex items-center justify-center text-center leading-tight ${
                 isSelected
-                  ? 'ring-2 ring-white/80 brightness-110'
-                  : 'opacity-90 hover:opacity-100 hover:brightness-110'
+                  ? 'ring-2 ring-sky-400/90 brightness-125'
+                  : 'opacity-90 hover:opacity-100 hover:brightness-115'
               }`}
             >
               <span className="line-clamp-2">{cat}</span>
@@ -221,57 +218,27 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
       </div>
 
       {/* ZONE 4: SEKTÖRE ÖZEL VİTRİN & HIZLI ÜRÜN KARTLARI */}
-      <div className="flex-1 min-w-0 h-full overflow-y-auto pr-0.5 flex flex-col gap-1">
+      <div className="flex-1 min-w-0 h-full overflow-y-auto pr-0.5 flex flex-col gap-1.5">
         {/* Sector Atmosphere Bar */}
         <div
           style={{
             backgroundColor: sectorTheme.cardBg,
             borderColor: sectorTheme.cardBorder,
           }}
-          className="flex items-center justify-between gap-2 border rounded-sm px-2.5 py-1 flex-shrink-0 text-[11px]"
+          className="flex items-center justify-between gap-2 border rounded-md px-2.5 py-1.5 flex-shrink-0 text-[11px]"
         >
           <span
-            className={`font-bold truncate flex items-center gap-1.5 text-slate-800 ${
+            className={`font-bold truncate flex items-center gap-1.5 text-slate-100 ${
               sectorTheme.isLuxurySerif ? 'font-serif-luxury text-xs' : ''
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 flex-shrink-0" style={{ color: sectorTheme.priceBadgeBg }} />
+            <Sparkles className="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
             <span className="truncate">{sectorTheme.atmosphereLabel}</span>
           </span>
 
-          {hasOtherSectorProducts && sectorScopedProducts.length > 0 ? (
-            <div className="flex items-center gap-1 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowAllSectors(false)}
-                style={
-                  !showAllSectors
-                    ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
-                    : undefined
-                }
-                className={`px-2 py-0.5 rounded-sm font-bold cursor-pointer whitespace-nowrap tabular-nums ${
-                  !showAllSectors ? '' : 'bg-slate-200/80 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Sektör ({sectorScopedProducts.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAllSectors(true)}
-                className={`px-2 py-0.5 rounded-sm font-bold cursor-pointer whitespace-nowrap tabular-nums ${
-                  showAllSectors
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-200/80 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Tümü ({products.length})
-              </button>
-            </div>
-          ) : (
-            <span className="text-[10px] font-bold text-slate-500 tabular-nums whitespace-nowrap">
-              {filteredProducts.length} Ürün · {sectorUx.architectureBadge}
-            </span>
-          )}
+          <span className="text-[10px] font-bold text-sky-300/80 tabular-nums whitespace-nowrap">
+            {filteredProducts.length} Ürün · {sectorUx.architectureBadge}
+          </span>
         </div>
 
         {/* Sector-Specific Quick Attribute Filter Chips */}
@@ -292,8 +259,8 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                       ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                       : { backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }
                   }
-                  className={`px-2.5 py-1 rounded-sm border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all flex-shrink-0 ${
-                    isSelected ? 'border-transparent shadow-xs' : 'text-slate-700 hover:brightness-95'
+                  className={`px-2.5 py-1 rounded-md border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all flex-shrink-0 ${
+                    isSelected ? 'border-sky-400 shadow-xs' : 'text-slate-200 hover:brightness-125'
                   }`}
                 >
                   {qf.label}
@@ -318,10 +285,10 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     backgroundColor: sectorTheme.cardBg,
                     borderColor: sectorTheme.cardBorder,
                   }}
-                  className={`group active:scale-[0.98] border rounded-md p-2 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:shadow-md cursor-pointer transition-all text-left overflow-hidden`}
+                  className={`group active:scale-[0.98] border rounded-lg p-2 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:border-sky-400/75 cursor-pointer transition-all text-left overflow-hidden`}
                 >
                   <div className="flex items-center justify-between gap-2 w-full">
-                    <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase truncate">
+                    <span className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase truncate">
                       {p.brand || p.category}
                     </span>
                     <span
@@ -337,7 +304,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
 
                   <div
                     style={{ backgroundColor: sectorTheme.cardImageBackdrop }}
-                    className="w-full flex-1 min-h-[84px] max-h-[106px] my-1.5 rounded flex items-center justify-center overflow-hidden"
+                    className="w-full flex-1 min-h-[84px] max-h-[106px] my-1.5 rounded-md flex items-center justify-center overflow-hidden"
                   >
                     {p.image ? (
                       <img
@@ -348,7 +315,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                         loading="lazy"
                       />
                     ) : (
-                      <div className="w-12 h-12 rounded-full bg-white/80 border border-slate-200 flex items-center justify-center text-slate-400">
+                      <div className="w-12 h-12 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
                         <Package className="w-6 h-6" />
                       </div>
                     )}
@@ -358,15 +325,15 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     <div
                       className={`${
                         sectorTheme.isLuxurySerif ? 'font-serif-luxury text-[13px]' : 'text-xs'
-                      } font-bold text-slate-900 leading-tight line-clamp-1`}
+                      } font-bold text-slate-100 leading-tight line-clamp-1`}
                     >
                       {p.name}
                     </div>
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
                       <span className="truncate">{metaText}</span>
                       <span
                         className={`font-bold tabular-nums flex-shrink-0 ${
-                          p.stock < 0 || isLowStock ? 'text-rose-700' : 'text-slate-600'
+                          p.stock < 0 || isLowStock ? 'text-rose-400' : 'text-emerald-300'
                         }`}
                       >
                         Stok: {formatTR(p.stock, 0)}
@@ -387,7 +354,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     backgroundColor: sectorTheme.cardBg,
                     borderColor: sectorTheme.cardBorder,
                   }}
-                  className={`group active:scale-[0.98] border rounded-sm p-1.5 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:shadow cursor-pointer transition-all text-left overflow-hidden`}
+                  className={`group active:scale-[0.98] border rounded-lg p-1.5 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:border-sky-400/75 cursor-pointer transition-all text-left overflow-hidden`}
                 >
                   <div className="flex items-start justify-between gap-1.5 w-full">
                     <span
@@ -401,17 +368,17 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     </span>
                     <div className="flex items-center gap-1">
                       {p.hasSerialImei && (
-                        <span className="bg-slate-900 text-cyan-300 text-[8.5px] font-mono font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none">
+                        <span className="bg-[#0b234d] border border-cyan-500/40 text-cyan-300 text-[8.5px] font-mono font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none">
                           <Cpu className="w-2.5 h-2.5" />
-                          IMEI/SN
+                          {isPhoneStoreSector(p.sectorKey || resolvedPrimarySector) ? 'IMEI/SN' : 'SERİ NO'}
                         </span>
                       )}
                       <span
                         style={{
                           backgroundColor:
-                            p.stock < 0 || isLowStock ? '#fecaca' : sectorTheme.stockOkBg,
+                            p.stock < 0 || isLowStock ? '#7f1d1d' : sectorTheme.stockOkBg,
                           color:
-                            p.stock < 0 || isLowStock ? '#7f1d1d' : sectorTheme.stockOkText,
+                            p.stock < 0 || isLowStock ? '#fecaca' : sectorTheme.stockOkText,
                         }}
                         className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-sm leading-none tabular-nums"
                       >
@@ -422,7 +389,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
 
                   <div
                     style={{ backgroundColor: sectorTheme.cardImageBackdrop }}
-                    className="w-full flex-1 min-h-[72px] max-h-[92px] my-1 rounded-sm flex items-center justify-center overflow-hidden"
+                    className="w-full flex-1 min-h-[72px] max-h-[92px] my-1 rounded-md flex items-center justify-center overflow-hidden"
                   >
                     {p.image ? (
                       <img
@@ -433,17 +400,17 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                         loading="lazy"
                       />
                     ) : (
-                      <div className="w-12 h-12 rounded bg-slate-200/70 flex items-center justify-center text-slate-400">
+                      <div className="w-12 h-12 rounded bg-slate-100 flex items-center justify-center text-slate-400">
                         <Package className="w-6 h-6" />
                       </div>
                     )}
                   </div>
 
-                  <div className="w-full border-t border-slate-200/80 pt-1">
-                    <div className="text-[11px] sm:text-xs font-extrabold text-slate-900 leading-tight line-clamp-1">
+                  <div className="w-full border-t border-[#163c78] pt-1">
+                    <div className="text-[11px] sm:text-xs font-extrabold text-slate-100 leading-tight line-clamp-1">
                       {p.name}
                     </div>
-                    <div className="text-[9.5px] font-mono text-slate-500 truncate mt-0.5 flex items-center gap-1">
+                    <div className="text-[9.5px] font-mono text-slate-400 truncate mt-0.5 flex items-center gap-1">
                       <Tag className="w-2.5 h-2.5 flex-shrink-0 opacity-70" />
                       <span className="truncate">{metaText || p.barcode}</span>
                     </div>
@@ -462,10 +429,10 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                   backgroundColor: sectorTheme.cardBg,
                   borderColor: sectorTheme.cardBorder,
                 }}
-                className={`active:scale-[0.97] border rounded-sm p-1 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:brightness-98 cursor-pointer transition-transform text-left overflow-hidden`}
+                className={`active:scale-[0.97] border rounded-lg p-1.5 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:border-sky-400/75 cursor-pointer transition-all text-left overflow-hidden`}
               >
                 {/* Top Price & Stock Badges */}
-                <div className="relative z-10 flex items-start justify-between w-full -ml-1">
+                <div className="relative z-10 flex items-start justify-between w-full -ml-1.5">
                   <div className="flex flex-col items-start">
                     <span
                       style={{
@@ -487,15 +454,15 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                       }
                       className={`mt-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-r-sm leading-none tabular-nums border border-l-0 ${
                         p.stock < 0 || isLowStock
-                          ? 'bg-[#fecaca] text-red-950 border-red-400'
-                          : 'border-slate-300'
+                          ? 'bg-rose-950 text-rose-200 border-rose-500/60'
+                          : 'border-[#1d4d96]'
                       }`}
                     >
                       {formatTR(p.stock, 1)}
                     </span>
                   </div>
 
-                  <div className="flex flex-col items-end gap-0.5 mr-[-4px]">
+                  <div className="flex flex-col items-end gap-0.5 mr-[-2px]">
                     {p.isWeighable && (
                       <span
                         title="Terazi Ürünü"
@@ -507,8 +474,12 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     )}
                     {p.hasSerialImei && (
                       <span
-                        title="IMEI / Seri Takipli"
-                        className="bg-purple-700 text-white text-[8px] font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
+                        title={
+                          isPhoneStoreSector(p.sectorKey || resolvedPrimarySector)
+                            ? 'IMEI / Seri Takipli'
+                            : 'Seri Numarası Takipli'
+                        }
+                        className="bg-sky-700 text-white text-[8px] font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
                       >
                         <Cpu className="w-2.5 h-2.5" />
                         <span>SN</span>
@@ -517,17 +488,17 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                   </div>
                 </div>
 
-                {/* Large Flush Transparent PNG Area */}
+                {/* Large Crisp Image Backdrop */}
                 <div
                   style={{ backgroundColor: sectorTheme.cardImageBackdrop }}
-                  className="w-full flex-1 min-h-[78px] max-h-[96px] flex items-center justify-center p-0 overflow-hidden rounded-sm"
+                  className="w-full flex-1 min-h-[78px] max-h-[96px] my-1 flex items-center justify-center p-0 overflow-hidden rounded-md"
                 >
                   {p.image ? (
                     <img
                       src={resolveProductImageUrl(p.image)}
                       alt={p.name}
                       referrerPolicy="no-referrer"
-                      className="w-[94%] h-[94%] object-contain scale-[1.06] pointer-events-none select-none"
+                      className="w-[92%] h-[92%] object-contain scale-[1.04] pointer-events-none select-none"
                       loading="lazy"
                     />
                   ) : (
@@ -538,7 +509,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                 </div>
 
                 {/* Bottom Product Name */}
-                <div className="relative z-10 w-full text-center text-[11px] sm:text-xs font-bold text-slate-900 leading-tight line-clamp-1 pt-0.5 border-t border-slate-100 bg-white/90">
+                <div className="relative z-10 w-full text-center text-[11px] sm:text-xs font-bold text-slate-100 leading-tight line-clamp-1 pt-1 border-t border-[#143770]">
                   {p.name}
                 </div>
               </button>
@@ -546,7 +517,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
           })}
 
           {filteredProducts.length === 0 && (
-            <div className="col-span-full bg-white border border-slate-300 rounded-sm p-8 text-center text-slate-500 text-xs font-semibold">
+            <div className="col-span-full bg-[#07142b] border border-[#163c78] rounded-lg p-8 text-center text-slate-400 text-xs font-semibold">
               Bu kategoride veya aramada ürün bulunamadı.
             </div>
           )}
@@ -555,3 +526,4 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
     </div>
   );
 };
+

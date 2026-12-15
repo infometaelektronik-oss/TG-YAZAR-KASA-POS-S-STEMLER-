@@ -10,6 +10,8 @@ interface PaymentModalProps {
   onClose: () => void;
   onCompleteSale: (tenders: PaymentTender[], cashTendered: number, changeDue: number) => void;
   initialMethod?: 'cash' | 'card' | 'credit';
+  allowSplitTender?: boolean;
+  allowCreditCari?: boolean;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
@@ -18,18 +20,21 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onClose,
   onCompleteSale,
   initialMethod = 'cash',
+  allowSplitTender = true,
+  allowCreditCari = true,
 }) => {
+  const safeInitialMethod = !allowCreditCari && initialMethod === 'credit' ? 'cash' : initialMethod;
   const [tenders, setTenders] = useState<PaymentTender[]>([]);
   const [currentAmountInput, setCurrentAmountInput] = useState<string>('');
-  const [selectedMethod, setSelectedMethod] = useState<'cash' | 'card' | 'credit'>(initialMethod);
+  const [selectedMethod, setSelectedMethod] = useState<'cash' | 'card' | 'credit'>(safeInitialMethod);
 
   useEffect(() => {
     if (isOpen) {
       setTenders([]);
       setCurrentAmountInput(grandTotal.toFixed(2));
-      setSelectedMethod(initialMethod);
+      setSelectedMethod(!allowCreditCari && initialMethod === 'credit' ? 'cash' : initialMethod);
     }
-  }, [isOpen, grandTotal, initialMethod]);
+  }, [isOpen, grandTotal, initialMethod, allowCreditCari]);
 
   if (!isOpen) return null;
 
@@ -223,7 +228,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           {/* Right Column */}
           <div className="flex flex-col gap-3">
             {/* Method Tabs */}
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className={`grid gap-1.5 ${allowCreditCari ? 'grid-cols-3' : 'grid-cols-2'}`}>
               <button
                 type="button"
                 onClick={() => setSelectedMethod('cash')}
@@ -250,18 +255,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <span>POS (F2)</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setSelectedMethod('credit')}
-                className={`py-2.5 px-2 rounded-sm border flex flex-col items-center gap-1 text-xs font-extrabold cursor-pointer ${
-                  selectedMethod === 'credit'
-                    ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0369a1] text-white border-sky-900 ring-2 ring-sky-300'
-                    : 'bg-slate-100 border-slate-400 text-slate-800 hover:bg-slate-200'
-                }`}
-              >
-                <UserCheck className="w-4 h-4" />
-                <span>CARİ</span>
-              </button>
+              {allowCreditCari && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMethod('credit')}
+                  className={`py-2.5 px-2 rounded-sm border flex flex-col items-center gap-1 text-xs font-extrabold cursor-pointer ${
+                    selectedMethod === 'credit'
+                      ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0369a1] text-white border-sky-900 ring-2 ring-sky-300'
+                      : 'bg-slate-100 border-slate-400 text-slate-800 hover:bg-slate-200'
+                  }`}
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>CARİ</span>
+                </button>
+              )}
             </div>
 
             {/* Input Display */}
@@ -292,7 +299,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               ))}
             </div>
 
-            {parseFloat(currentAmountInput) > 0 &&
+            {allowSplitTender &&
+              parseFloat(currentAmountInput) > 0 &&
               parseFloat(currentAmountInput) < remainingBeforeInput && (
                 <button
                   type="button"

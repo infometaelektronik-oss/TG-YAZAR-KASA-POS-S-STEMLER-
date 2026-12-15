@@ -1,5 +1,6 @@
 import { getDb } from '../db/connection.ts';
 import { normalizeTurkishText } from '../db/seed.ts';
+import { normalizeSectorQueryText } from './sectorCatalogEngine.ts';
 
 export interface CategoryResolution {
   categoryId: string | null;
@@ -44,7 +45,7 @@ const KEYWORD_CATEGORY_RULES: { posCategory: string; keywords: string[] }[] = [
   },
   {
     posCategory: 'KADIN PARFÜM',
-    keywords: ['kadin parfum', 'parfum kadin', 'eau de parfum', 'edp', 'edt', 'koku', 'parfum'],
+    keywords: ['kadin parfum', 'parfum kadin', 'eau de parfum', 'edp', 'edt', 'koku', 'parfum', 'dekant', 'deodorant'],
   },
   {
     posCategory: 'TELEFON',
@@ -74,8 +75,8 @@ export function resolveCategoryForProduct(options: {
   allowAutoCreateRootCategory?: boolean;
 }): CategoryResolution {
   const db = getDb();
-  const normHint = normalizeTurkishText(options.categoryHint || '');
-  const normTitle = normalizeTurkishText(options.title || '');
+  const normHint = normalizeSectorQueryText(options.categoryHint || '');
+  const normTitle = normalizeSectorQueryText(options.title || '');
   const combined = `${normHint} ${normTitle}`.trim();
 
   const existingCategories = db

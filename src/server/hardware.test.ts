@@ -13,6 +13,7 @@ import {
 } from '../shared/hardwareCatalog.ts';
 import {
   isBlockedHardwareAddress,
+  pollScaleOverTcp,
   probeLanHardwarePorts,
   scanHostSerialAndUsbPorts,
   testOkcGmp3TcpHandshake,
@@ -79,6 +80,7 @@ test('Universal hardware catalog covers all 16 protocols and major POS/ÖKC/Scal
     'Datecs',
     'Sunmi',
     'CAS',
+    'Aclas',
     'TEM',
     'Dikomsan',
     'Desis',
@@ -139,6 +141,16 @@ test('buildDriverConfigForModel generates valid config patches across categories
   assert.equal(casCfg.configKey, 'scale');
   assert.equal(casCfg.configPatch.protocol, 'CAS');
   assert.equal(casCfg.configPatch.port, 'COM2');
+
+  const aclas = MARKET_HARDWARE_CATALOG.find((m) => m.id === 'scale-aclas-ls2x')!;
+  assert.ok(aclas, 'Aclas LS2X Ethernet scale must be in catalog');
+  const aclasCfg = buildDriverConfigForModel(aclas, { portOrAddress: '192.168.1.55', tcpPort: 5002 });
+  assert.equal(aclasCfg.configKey, 'scale');
+  assert.equal(aclasCfg.configPatch.mode, 'ethernet');
+  assert.equal(aclasCfg.configPatch.protocol, 'ACLAS');
+  assert.equal(aclasCfg.configPatch.ipAddress, '192.168.1.55');
+  assert.equal(aclasCfg.configPatch.tcpPort, 5002);
+  assert.equal(aclasCfg.configPatch.pollCommand, 'W\r\n');
 });
 
 test('Host scanner, SSRF protection, and real local TCP probing work safely', async () => {
@@ -174,10 +186,36 @@ test('Host scanner, SSRF protection, and real local TCP probing work safely', as
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+
+  // Spin up ephemeral local TCP listener simulating an Aclas Ethernet scale responding to 'W\r\n'
+  const aclasServer = net.createServer((socket) => {
+    socket.on('data', (buf) => {
+      if (buf.toString('utf8').includes('W')) {
+        socket.write('ST,GS,+003.250kg\r\n');
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => aclasServer.listen(0, '127.0.0.1', () => resolve()));
+  const aclasAddr = aclasServer.address() as net.AddressInfo;
+
+  try {
+    const aclasRes = await pollScaleOverTcp({
+      ipAddress: '127.0.0.1',
+      tcpPort: aclasAddr.port,
+      protocol: 'ACLAS',
+      timeoutMs: 1500,
+    });
+    assert.equal(aclasRes.success, true);
+    assert.equal(aclasRes.parsedWeight, 3.25);
+    assert.equal(aclasRes.isStable, true);
+  } finally {
+    await new Promise<void>((resolve) => aclasServer.close(() => resolve()));
+  }
 });
 
-test('SQLite schema v7 hardware_devices & hardware_configs persistence', () => {
-  assert.equal(SCHEMA_VERSION, 7);
+test('SQLite schema v8 hardware_devices & hardware_configs persistence', () => {
+  assert.ok(SCHEMA_VERSION >= 8);
   const db = getDb();
   const now = Date.now();
   db.prepare(

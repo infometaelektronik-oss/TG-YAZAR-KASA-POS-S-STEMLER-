@@ -12,6 +12,7 @@ import {
 } from './db/connection.ts';
 import { initializeDatabaseSchema } from './db/schema.ts';
 import { seedInitialDatabase } from './db/seed.ts';
+import { issueSyntheticLicenseForTesting } from './licensing/licenseService.ts';
 import {
   encryptForTenant,
   decryptForTenant,
@@ -315,10 +316,36 @@ test('Live HTTP PoC: sales price/tender tampering, scraper unauthenticated acces
     });
     assert.equal(unauthRecognize.status, 401);
 
+    const unlicensedToken = signSessionToken({
+      userId: 'usr-sec-admin',
+      businessId: 'biz-default',
+      tenantId: 'biz-default',
+      role: 'admin',
+      sessionVersion: 1,
+      exp: now + 120_000,
+    });
+
+    // Without an active license, even a signed token is blocked (403 licenseRequired)
+    const unlicCheck = await fetch(`${baseUrl}/api/scraper/overview`, {
+      headers: { Authorization: `Bearer ${unlicensedToken}` },
+    });
+    assert.equal(unlicCheck.status, 403);
+
+    const synLic = issueSyntheticLicenseForTesting({
+      plan: 'ENTERPRISE_22',
+      activateFor: {
+        userId: 'usr-sec-admin',
+        username: 'sec_admin',
+        businessId: 'biz-default',
+      },
+    });
+    db.prepare('UPDATE users SET license_id = ? WHERE id = ?').run(synLic.licenseId, 'usr-sec-cashier');
+
     const cashierToken = signSessionToken({
       userId: 'usr-sec-cashier',
       businessId: 'biz-default',
       tenantId: 'biz-default',
+      licenseId: synLic.licenseId,
       role: 'cashier',
       sessionVersion: 1,
       exp: now + 120_000,
@@ -327,6 +354,7 @@ test('Live HTTP PoC: sales price/tender tampering, scraper unauthenticated acces
       userId: 'usr-sec-admin',
       businessId: 'biz-default',
       tenantId: 'biz-default',
+      licenseId: synLic.licenseId,
       role: 'admin',
       sessionVersion: 1,
       exp: now + 120_000,

@@ -4,7 +4,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { z } from 'zod';
-import { getActiveTenantId, getDb, runInTransaction, runWithTenantContext } from './src/server/db/connection.ts';
+import { getActiveTenantId, getDb, getDbPath, runInTransaction, runWithTenantContext } from './src/server/db/connection.ts';
 import { initializeDatabaseSchema } from './src/server/db/schema.ts';
 import {
   DEFAULT_AUTOMATION_SETTINGS,
@@ -24,6 +24,7 @@ import {
   hasAnyAdminUser,
   hashPassword,
   loadAuthUserById,
+  requireActiveLicense,
   requireAuth,
   requirePermission,
   revokeSessionToken,
@@ -32,6 +33,18 @@ import {
   verifyPassword,
   writeAuditLog,
 } from './src/server/auth/authMiddleware.ts';
+import {
+  activateLicenseForUser,
+  findLicenseById,
+  findLicenseByRawKey,
+  getLicenseOverview,
+  getMachineFingerprint,
+  hashLicenseKey,
+  maskLicenseKey,
+  seedLicenseCatalogIntoDb,
+  validateLicenseForRegistration,
+  validateLicenseForUserLogin,
+} from './src/server/licensing/licenseService.ts';
 import {
   buildOtpAuthUri,
   decryptForTenant,
@@ -81,6 +94,7 @@ import {
   saveZReportToDb,
 } from './src/server/pos/salesService.ts';
 import {
+  getActiveSectorSqlFilter,
   getBusinessIntelligenceMetrics,
   getBusinessProfile,
   updateBusinessProfile,
@@ -90,8 +104,88 @@ import {
   askPosAssistantChat,
   synthesizeAssistantVoice,
 } from './src/server/ai/voiceAssistant.ts';
+import { parseVoiceCheckoutCommand } from './src/server/ai/voiceCheckout.ts';
 import { planAiHardwareSetup } from './src/server/hardwareAiPlanner.ts';
+import {
+  diagnoseSystemCompatibility,
+  getPrivilegeElevationGuide,
+} from './src/server/desktop/systemDiagnostics.ts';
+import {
+  checkForUpdates,
+  getUpdateHistory,
+  getUpdateStatus,
+  prepareCleanReinstall,
+  prepareStagedUpdate,
+  repairApplicationIntegrity,
+  rollbackUpdate,
+  setUpdateChannel,
+} from './src/server/desktop/updateManager.ts';
 import { SECTOR_DEFINITIONS } from './src/shared/sectorRegistry.ts';
+import { DOOR1_SUPERMARKET_CHAINS } from './src/server/scraper/chainAdapters.ts';
+import {
+  getRawSpokenMappingCoverage,
+  getSectorScrapeSummaryForUi,
+} from './src/server/scraper/sectorCatalogEngine.ts';
+import {
+  DEFAULT_SCALE_PROGRAMMING_SETTINGS,
+  ScalePluProfileRow,
+  ScaleProgramAction,
+  getScaleHotkeys,
+  getScalePluCatalog,
+  mapScaleProfileRow,
+  parseScaleSettings,
+  programScaleTargets,
+  quickUpdatePriceAndProgramScales,
+  recordClientScaleSyncResult,
+  saveScaleHotkeys,
+  scheduleAutoPluSyncForProduct,
+  syncPluToScales,
+} from './src/server/scalePluSync.ts';
+import {
+  bootstrapAdminConsole,
+  changeAdminConsolePassword,
+  enableAdminConsoleTotp,
+  generateOfficialLicenses,
+  getAdminConsoleStatus,
+  listAdminLicenses,
+  loginAdminConsole,
+  setupAdminConsoleTotp,
+  unbindLicenseDevice,
+  updateAdminLicense,
+  validateLicenseCrossPlatform,
+  verifyAdminConsoleToken,
+} from './src/server/licensing/adminLicenseConsole.ts';
+import {
+  dispatchAdminRemoteCommand,
+  getAdminRemoteSessionDetail,
+  getControlServerUrlSetting,
+  getLatestSupportNotice,
+  listActiveAdminRemoteSessions,
+  revokeRemoteAgentNode,
+  runCustomerSupportOutboundSyncOnce,
+  setControlServerUrlSetting,
+  startRemoteSupportAgentPoller,
+  upsertRemoteAgentNode,
+} from './src/server/licensing/remoteControlService.ts';
+import {
+  buildAccountingExport,
+  createExpense,
+  createManualAnomalyEvent,
+  createOrGetDigitalReceipt,
+  deleteExpense,
+  evaluateAndRecordSaleAnomaly,
+  getAutoPoSuggestions,
+  getCashierPerformanceStats,
+  getPublicDigitalReceiptByToken,
+  getSmartPriceSuggestions,
+  ingestOnlineOrder,
+  listAnomalyEvents,
+  listExpenses,
+  listWhatsappOutbox,
+  queueOptInWhatsappMessage,
+  setCustomerWhatsappOptIn,
+  updateAnomalyEvent,
+} from './src/server/pos/retailExtensionsService.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const NODE_ENV = process.env.NODE_ENV || 'development';
@@ -106,10 +200,24 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '6mb' }));
 
 // Security headers middleware (preserves AI Studio iframe embedding while locking browser surfaces)
-app.use((_req: Request, res: Response, next: NextFunction) => {
+app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
+
+  if (
+    req.path.startsWith('/api/admin-panel') ||
+    req.path.startsWith('/api/remote-agent') ||
+    req.path.startsWith('/api/license') ||
+    req.path.startsWith('/api/auth')
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+  }
   next();
 });
 
@@ -151,7 +259,9 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     req.path.startsWith('/auth/login') ||
     req.path.startsWith('/auth/setup-admin') ||
     req.path.startsWith('/auth/mfa') ||
-    req.path.startsWith('/tenants/register')
+    req.path.startsWith('/tenants/register') ||
+    req.path.startsWith('/license/register') ||
+    req.path.startsWith('/license/login')
   ) {
     if (!checkSlidingBucket(authRateBuckets, ip, 35, 60_000, now)) {
       return res.status(429).json({ error: 'Güvenlik nedeniyle giriş/kayıt/doğrulama hızı sınırlandı. Lütfen 1 dakika bekleyin.' });
@@ -213,20 +323,422 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+function isLoopbackRequest(req: Request): boolean {
+  const ip = (req.ip || req.socket?.remoteAddress || '').trim();
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip === '::ffff:127.0.0.1' ||
+    ip === 'localhost' ||
+    process.env.TG_POS_DESKTOP === '1'
+  );
+}
+
+function getLocalSecurityPolicy(): { requireLoginOnStartup: boolean } {
+  return { requireLoginOnStartup: true };
+}
+
+function setLocalSecurityPolicy(_requireLoginOnStartup: boolean): { requireLoginOnStartup: boolean } {
+  const value = { requireLoginOnStartup: true };
+  getDb()
+    .prepare(
+      `INSERT INTO automation_settings (key, value_json, updated_at) VALUES ('local_security', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .run(JSON.stringify(value), Date.now());
+  return value;
+}
+
+app.get('/api/license/status', (req: AuthenticatedRequest, res) => {
+  seedLicenseCatalogIntoDb(getDb());
+  const overview = getLicenseOverview(
+    req.authUser
+      ? {
+          userId: req.authUser.id,
+          businessId: req.authUser.businessId,
+          licenseId: req.authUser.licenseId || req.authTokenPayload?.licenseId,
+        }
+      : {}
+  );
+  res.json(overview);
+});
+
+app.post('/api/license/register', (req, res) => {
+  const schema = z.object({
+    username: z
+      .string()
+      .min(3, 'Kullanıcı adı en az 3 karakter olmalıdır.')
+      .max(40)
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Kullanıcı adı yalnızca harf, rakam ve . _ - içerebilir.'),
+    fullName: z.string().min(2).max(80).optional(),
+    password: z.string().min(6, 'Şifre güvenlik gereği en az 6 karakter olmalıdır.').max(120),
+    licenseKey: z.string().min(8, 'Geçerli bir lisans anahtarı giriniz.').max(80),
+    businessName: z.string().min(2).max(120).optional(),
+    primarySector: z.string().min(1).max(60).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstMsg = parsed.error.issues[0]?.message || 'Geçersiz kayıt veya lisans verisi.';
+    return res.status(400).json({ error: firstMsg });
+  }
+
+  const db = getDb();
+  seedLicenseCatalogIntoDb(db);
+  const uname = parsed.data.username.trim().toLowerCase();
+
+  const existingUser = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+  if (existingUser) {
+    return res.status(409).json({
+      error: 'Bu kullanıcı adı zaten kayıtlı. Mevcut hesabınız ve lisansınız ile giriş yapın.',
+    });
+  }
+
+  const licCheck = validateLicenseForRegistration(parsed.data.licenseKey, uname, db);
+  if (!licCheck.ok) {
+    writeAuditLog({
+      businessId: 'biz-default',
+      username: uname,
+      action: 'LICENSE_REGISTRATION_REJECTED',
+      entityType: 'license',
+      severity: 'warning',
+      details: { reason: licCheck.error, keyHint: maskLicenseKey(parsed.data.licenseKey) },
+      ipAddress: req.ip,
+    });
+    return res.status(licCheck.status).json({ error: licCheck.error });
+  }
+
+  const { hash, salt } = hashPassword(parsed.data.password);
+  const now = Date.now();
+  const userId = `usr-lic-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const fullName = parsed.data.fullName?.trim() || parsed.data.businessName?.trim() || uname;
+
+  let activeLicense: ReturnType<typeof activateLicenseForUser> | null = null;
+  runInTransaction(() => {
+    db.prepare(
+      `INSERT INTO users (
+        id, business_id, branch_id, username, full_name, role,
+        password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+      ) VALUES (?, 'biz-default', 'br-main', ?, ?, 'admin', ?, ?, ?, 1, 1, ?, ?)`
+    ).run(userId, uname, fullName, hash, salt, licCheck.license.id, now, now);
+
+    activeLicense = activateLicenseForUser(
+      {
+        licenseId: licCheck.license.id,
+        userId,
+        username: uname,
+        businessId: 'biz-default',
+      },
+      db
+    );
+
+    if (parsed.data.businessName?.trim()) {
+      db.prepare('UPDATE businesses SET name = ?, updated_at = ? WHERE id = ?').run(
+        parsed.data.businessName.trim(),
+        now,
+        'biz-default'
+      );
+    }
+    if (parsed.data.primarySector?.trim()) {
+      db.prepare('UPDATE business_profiles SET primary_sector = ?, updated_at = ? WHERE business_id = ?').run(
+        parsed.data.primarySector.trim(),
+        now,
+        'biz-default'
+      );
+    }
+
+    db.prepare(
+      `INSERT INTO automation_settings (key, value_json, updated_at) VALUES ('local_security', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    ).run(JSON.stringify({ requireLoginOnStartup: true }), now);
+  });
+
+  const authUser = loadAuthUserById(userId)!;
+  const token = signSessionToken({
+    userId: authUser.id,
+    businessId: authUser.businessId,
+    tenantId: authUser.businessId,
+    licenseId: licCheck.license.id,
+    role: authUser.role,
+    sessionVersion: authUser.sessionVersion,
+    exp: now + 1000 * 60 * 60 * 24 * 7,
+  });
+
+  writeAuditLog({
+    businessId: authUser.businessId,
+    userId: authUser.id,
+    username: authUser.username,
+    action: 'LICENSE_REGISTERED_AND_ACTIVATED',
+    entityType: 'license',
+    entityId: licCheck.license.id,
+    details: { plan: activeLicense!.plan, keyHint: activeLicense!.keyHint },
+    ipAddress: req.ip,
+  });
+
+  return res.status(201).json({
+    ok: true,
+    token,
+    user: authUser,
+    tenantId: authUser.businessId,
+    license: getLicenseOverview({ userId: authUser.id, businessId: authUser.businessId, licenseId: licCheck.license.id }, db),
+  });
+});
+
+app.post('/api/license/login', (req, res) => {
+  const schema = z.object({
+    username: z.string().min(1).max(60),
+    password: z.string().min(1).max(120),
+    licenseKey: z.string().min(6).max(80),
+    tenantId: z.string().max(60).optional(),
+    totpCode: z.string().max(12).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Kullanıcı adı, şifre ve geçerli lisans anahtarı zorunludur.' });
+  }
+
+  const targetTenantId = parsed.data.tenantId?.trim() || 'biz-default';
+  const tenantInfo = resolveTenantInfo(targetTenantId);
+  if (!tenantInfo) {
+    return res.status(401).json({ error: 'Belirtilen kiracı/işletme kodu bulunamadı veya aktif değil.' });
+  }
+
+  return runWithTenantContext({ tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath }, () => {
+    const db = getDb();
+    seedLicenseCatalogIntoDb(db);
+    const uname = parsed.data.username.trim().toLowerCase();
+    const now = Date.now();
+    const row = db
+      .prepare('SELECT * FROM users WHERE username = ? AND is_active = 1')
+      .get(uname) as any;
+
+    if (row?.locked_until && Number(row.locked_until) > now) {
+      const remainMin = Math.max(1, Math.ceil((Number(row.locked_until) - now) / 60_000));
+      return res.status(423).json({
+        error: `Çok fazla hatalı deneme nedeniyle hesap geçici olarak kilitlendi (${remainMin} dakika kaldı).`,
+        lockedUntil: row.locked_until,
+      });
+    }
+
+    if (!row || !verifyPassword(parsed.data.password, row.password_hash, row.password_salt)) {
+      if (row) {
+        const nextFails = Number(row.failed_attempts || 0) + 1;
+        const lockUntil = nextFails >= 5 ? now + 15 * 60_000 : null;
+        db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?').run(
+          nextFails,
+          lockUntil,
+          row.id
+        );
+        if (lockUntil) {
+          writeAuditLog({
+            businessId: tenantInfo.tenantId,
+            userId: row.id,
+            username: uname,
+            action: 'ACCOUNT_LOCKED_BRUTE_FORCE',
+            entityType: 'auth',
+            severity: 'critical',
+            details: { failedAttempts: nextFails },
+            ipAddress: req.ip,
+          });
+          return res.status(423).json({
+            error: '5 kez hatalı şifre girildi. Güvenlik amacıyla hesap 15 dakika kilitlendi.',
+            lockedUntil: lockUntil,
+          });
+        }
+      }
+      writeAuditLog({
+        businessId: tenantInfo.tenantId,
+        username: uname,
+        action: 'LICENSE_LOGIN_FAILED_CREDENTIALS',
+        entityType: 'auth',
+        severity: 'warning',
+        ipAddress: req.ip,
+      });
+      if (!row) {
+        const activeUserCount = Number(
+          (db.prepare('SELECT COUNT(*) as c FROM users WHERE is_active = 1').get() as any)?.c || 0
+        );
+        if (activeUserCount === 0) {
+          return res.status(401).json({
+            error:
+              'Sistemde henüz kayıtlı kullanıcı hesabı bulunmuyor. Lütfen önce "İlk Kayıt & Aktivasyon" sekmesinden kendi kullanıcı adınızı, şifrenizi ve lisans anahtarınızı girerek ilk hesabınızı oluşturun.',
+            needsRegistration: true,
+          });
+        }
+      }
+      return res.status(401).json({ error: 'Kullanıcı adı veya şifre hatalı.' });
+    }
+
+    const licCheck = validateLicenseForUserLogin(
+      {
+        rawKey: parsed.data.licenseKey,
+        userId: row.id,
+        username: uname,
+        businessId: row.business_id,
+        userLicenseId: row.license_id,
+        userRole: row.role,
+      },
+      db
+    );
+    if (!licCheck.ok) {
+      writeAuditLog({
+        businessId: tenantInfo.tenantId,
+        userId: row.id,
+        username: uname,
+        action: 'LICENSE_LOGIN_FAILED_KEY',
+        entityType: 'license',
+        severity: 'warning',
+        details: { reason: licCheck.error, keyHint: maskLicenseKey(parsed.data.licenseKey) },
+        ipAddress: req.ip,
+      });
+      return res.status(licCheck.status).json({ error: licCheck.error, licenseRequired: true });
+    }
+
+    if (Number(row.mfa_enabled || 0) === 1 && row.totp_secret_enc) {
+      const providedCode = (parsed.data.totpCode || '').trim();
+      if (!providedCode) {
+        return res.status(200).json({
+          mfaRequired: true,
+          tenantId: tenantInfo.tenantId,
+          message: '2 adımlı doğrulama (6 haneli TOTP) kodu gereklidir.',
+        });
+      }
+      const decryptedSecret = decryptForTenant(
+        row.totp_secret_enc,
+        row.business_id,
+        getTenantKeySalt(row.business_id)
+      );
+      if (!verifyTotpToken(decryptedSecret, providedCode)) {
+        const nextFails = Number(row.failed_attempts || 0) + 1;
+        const lockUntil = nextFails >= 5 ? now + 15 * 60_000 : null;
+        db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?').run(
+          nextFails,
+          lockUntil,
+          row.id
+        );
+        writeAuditLog({
+          businessId: tenantInfo.tenantId,
+          userId: row.id,
+          username: uname,
+          action: 'LOGIN_MFA_FAILED',
+          entityType: 'auth',
+          severity: 'warning',
+          ipAddress: req.ip,
+        });
+        return res.status(401).json({ error: '6 haneli doğrulama (2FA) kodu geçersiz veya süresi dolmuş.' });
+      }
+    }
+
+    db.prepare('UPDATE users SET last_login_at = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?').run(
+      now,
+      row.id
+    );
+    const authUser = loadAuthUserById(row.id)!;
+    const token = signSessionToken({
+      userId: authUser.id,
+      businessId: authUser.businessId,
+      tenantId: authUser.businessId,
+      licenseId: licCheck.license.id,
+      role: authUser.role,
+      sessionVersion: authUser.sessionVersion,
+      exp: now + 1000 * 60 * 60 * 24 * 7,
+    });
+
+    writeAuditLog({
+      businessId: authUser.businessId,
+      userId: authUser.id,
+      username: authUser.username,
+      action: 'LICENSE_LOGIN_SUCCESS',
+      entityType: 'license',
+      entityId: licCheck.license.id,
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      ok: true,
+      token,
+      user: authUser,
+      tenantId: authUser.businessId,
+      license: getLicenseOverview({ userId: authUser.id, businessId: authUser.businessId, licenseId: licCheck.license.id }, db),
+    });
+  });
+});
+
+app.post('/api/license/verify', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json({
+    ok: true,
+    license: getLicenseOverview({
+      userId: req.authUser!.id,
+      businessId: req.authUser!.businessId,
+      licenseId: req.activeLicense?.id,
+    }),
+  });
+});
+
+app.get('/api/license/audit', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin'), (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const licenses = db
+    .prepare(
+      `SELECT id, key_hint, plan, status, bound_username, bound_business_id, activation_count, activated_at, expires_at, last_verified_at
+       FROM licenses
+       WHERE bound_business_id = ? OR status = 'active'
+       ORDER BY activated_at DESC`
+    )
+    .all(req.authUser!.businessId);
+  const events = db
+    .prepare(
+      `SELECT id, username, action, entity_id, severity, details_json, created_at
+       FROM audit_logs
+       WHERE business_id = ? AND entity_type = 'license'
+       ORDER BY created_at DESC LIMIT 60`
+    )
+    .all(req.authUser!.businessId);
+  res.json({ licenses, events });
+});
+
 app.get('/api/auth/status', (req: AuthenticatedRequest, res) => {
   const db = getDb();
+  seedLicenseCatalogIntoDb(db);
   const businessId = req.authUser?.businessId || 'biz-default';
   const usersCount = (db.prepare('SELECT COUNT(*) as c FROM users WHERE is_active = 1').get() as any).c;
-  const prof = getBusinessProfile(businessId);
+  const prof = req.authUser ? getBusinessProfile(businessId) : null;
+  const license = getLicenseOverview(
+    req.authUser
+      ? {
+          userId: req.authUser.id,
+          businessId: req.authUser.businessId,
+          licenseId: req.authUser.licenseId || req.authTokenPayload?.licenseId,
+        }
+      : {}
+  );
+
   res.json({
     requiresSetup: !hasAnyAdminUser(),
-    isBusinessSetupComplete: prof.isSetupComplete,
-    authenticated: Boolean(req.authUser),
+    localAutoLoginAllowed: false,
+    requireLoginOnStartup: true,
+    hasActivatedLicense: license.licensed,
+    requiresLicenseRegistration: license.requiresRegistration,
+    license,
+    isBusinessSetupComplete: prof ? prof.isSetupComplete : false,
+    authenticated: Boolean(req.authUser && license.licensed),
     user: req.authUser || null,
-    tenantId: businessId,
-    isolatedTenant: isValidIsolatedTenantId(businessId),
+    tenantId: req.authUser ? businessId : null,
+    isolatedTenant: req.authUser ? isValidIsolatedTenantId(businessId) : false,
     mfaEnabled: Boolean(req.authUser?.mfaEnabled),
     usersCount,
+  });
+});
+
+app.post('/api/auth/local-terminal-session', (req: Request, res: Response) => {
+  writeAuditLog({
+    businessId: 'biz-default',
+    action: 'BYPASS_LOCAL_TERMINAL_BLOCKED',
+    entityType: 'license',
+    severity: 'warning',
+    ipAddress: req.ip,
+  });
+  return res.status(403).json({
+    error: 'Şifresiz yerel terminal oturumu devre dışı bırakılmıştır. Kullanıcı adı, şifre ve geçerli lisans anahtarı ile kayıt veya giriş yapmalısınız.',
+    licenseRequired: true,
   });
 });
 
@@ -235,32 +747,55 @@ app.post('/api/auth/setup-admin', (req, res) => {
     return res.status(409).json({ error: 'Yönetici hesabı zaten oluşturulmuş. Giriş yapın.' });
   }
   const schema = z.object({
-    username: z.string().min(2).max(40).regex(/^[a-zA-Z0-9._-]+$/),
+    username: z.string().min(3).max(40).regex(/^[a-zA-Z0-9._-]+$/),
     fullName: z.string().min(2).max(80),
-    password: z.string().min(4).max(120),
+    password: z.string().min(6).max(120),
+    licenseKey: z.string().min(8).max(80),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Geçersiz yönetici bilgileri (kullanıcı adı ve en az 4 karakter şifre/PIN girin).' });
+    return res.status(400).json({
+      error: 'Geçersiz yönetici bilgileri (kullanıcı adı, en az 6 karakter şifre ve geçerli lisans anahtarı zorunludur).',
+    });
   }
 
   const db = getDb();
+  seedLicenseCatalogIntoDb(db);
+  const uname = parsed.data.username.toLowerCase();
+  const licCheck = validateLicenseForRegistration(parsed.data.licenseKey, uname, db);
+  if (!licCheck.ok) {
+    return res.status(licCheck.status).json({ error: licCheck.error, licenseRequired: true });
+  }
+
   const { hash, salt } = hashPassword(parsed.data.password);
   const now = Date.now();
   const userId = `usr-admin-${now}`;
 
-  db.prepare(
-    `INSERT INTO users (
-      id, business_id, branch_id, username, full_name, role,
-      password_hash, password_salt, is_active, session_version, created_at, updated_at
-    ) VALUES (?, 'biz-default', 'br-main', ?, ?, 'admin', ?, ?, 1, 1, ?, ?)`
-  ).run(userId, parsed.data.username.toLowerCase(), parsed.data.fullName.trim(), hash, salt, now, now);
+  runInTransaction(() => {
+    db.prepare(
+      `INSERT INTO users (
+        id, business_id, branch_id, username, full_name, role,
+        password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+      ) VALUES (?, 'biz-default', 'br-main', ?, ?, 'admin', ?, ?, ?, 1, 1, ?, ?)`
+    ).run(userId, uname, parsed.data.fullName.trim(), hash, salt, licCheck.license.id, now, now);
+
+    activateLicenseForUser(
+      {
+        licenseId: licCheck.license.id,
+        userId,
+        username: uname,
+        businessId: 'biz-default',
+      },
+      db
+    );
+  });
 
   const authUser = loadAuthUserById(userId)!;
   const token = signSessionToken({
     userId: authUser.id,
     businessId: authUser.businessId,
     tenantId: authUser.businessId,
+    licenseId: licCheck.license.id,
     role: authUser.role,
     sessionVersion: authUser.sessionVersion,
     exp: now + 1000 * 60 * 60 * 24 * 7,
@@ -276,7 +811,11 @@ app.post('/api/auth/setup-admin', (req, res) => {
     ipAddress: req.ip,
   });
 
-  res.status(201).json({ token, user: authUser });
+  res.status(201).json({
+    token,
+    user: authUser,
+    license: getLicenseOverview({ userId: authUser.id, businessId: authUser.businessId, licenseId: licCheck.license.id }, db),
+  });
 });
 
 app.post('/api/tenants/register', (req, res) => {
@@ -294,15 +833,24 @@ app.post('/api/tenants/register', (req, res) => {
       .refine((v) => JSON.stringify(v).length <= 32_000, 'Kurulum yanıtları çok büyük')
       .default({}),
     seedStarterCatalog: z.boolean().default(true),
-    adminUsername: z.string().min(2).max(40).regex(/^[a-zA-Z0-9._-]+$/),
+    adminUsername: z.string().min(3).max(40).regex(/^[a-zA-Z0-9._-]+$/),
     adminFullName: z.string().min(2).max(80),
-    password: z.string().min(4).max(120),
+    password: z.string().min(6).max(120),
+    licenseKey: z.string().min(8).max(80),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Geçersiz izole işletme/müşteri kayıt verisi.' });
+    return res.status(400).json({ error: 'Geçersiz izole işletme/müşteri veya lisans kayıt verisi.' });
   }
 
+  const mainDb = getDb();
+  seedLicenseCatalogIntoDb(mainDb);
+  const licCheck = validateLicenseForRegistration(parsed.data.licenseKey, parsed.data.adminUsername, mainDb);
+  if (!licCheck.ok) {
+    return res.status(licCheck.status).json({ error: licCheck.error, licenseRequired: true });
+  }
+
+  const fp = getMachineFingerprint();
   const { hash, salt } = hashPassword(parsed.data.password);
   const provisioned = provisionIsolatedTenant({
     businessName: parsed.data.businessName.trim(),
@@ -319,7 +867,24 @@ app.post('/api/tenants/register', (req, res) => {
     adminFullName: parsed.data.adminFullName,
     passwordHash: hash,
     passwordSalt: salt,
+    officialLicense: {
+      id: licCheck.license.id,
+      keyHash: hashLicenseKey(parsed.data.licenseKey),
+      keyHint: licCheck.license.keyHint,
+      plan: licCheck.license.plan,
+      machineFingerprint: fp,
+    },
   });
+
+  activateLicenseForUser(
+    {
+      licenseId: licCheck.license.id,
+      userId: provisioned.userId,
+      username: parsed.data.adminUsername,
+      businessId: provisioned.tenantId,
+    },
+    mainDb
+  );
 
   const result = runWithTenantContext({ tenantId: provisioned.tenantId, dbPath: provisioned.dbPath }, () => {
     const authUser = loadAuthUserById(provisioned.userId)!;
@@ -328,6 +893,7 @@ app.post('/api/tenants/register', (req, res) => {
       userId: authUser.id,
       businessId: provisioned.tenantId,
       tenantId: provisioned.tenantId,
+      licenseId: licCheck.license.id,
       role: authUser.role,
       sessionVersion: authUser.sessionVersion,
       exp: now + 1000 * 60 * 60 * 24 * 7,
@@ -339,12 +905,12 @@ app.post('/api/tenants/register', (req, res) => {
       action: 'ISOLATED_TENANT_PROVISIONED',
       entityType: 'tenant',
       entityId: provisioned.tenantId,
-      details: { sector: parsed.data.primarySector },
+      details: { sector: parsed.data.primarySector, licenseId: licCheck.license.id },
       ipAddress: req.ip,
     });
     return {
       tenantId: provisioned.tenantId,
-      licenseKey: provisioned.licenseKey,
+      licenseKey: licCheck.license.keyHint,
       token,
       user: authUser,
       profile: getBusinessProfile(provisioned.tenantId),
@@ -358,12 +924,13 @@ app.post('/api/auth/login', (req, res) => {
   const schema = z.object({
     username: z.string().min(1).max(60),
     password: z.string().min(1).max(120),
+    licenseKey: z.string().min(6).max(80),
     tenantId: z.string().max(60).optional(),
     totpCode: z.string().max(12).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Kullanıcı adı ve şifre/PIN zorunludur.' });
+    return res.status(400).json({ error: 'Kullanıcı adı, şifre ve lisans anahtarı zorunludur.' });
   }
 
   const targetTenantId = parsed.data.tenantId?.trim() || 'biz-default';
@@ -374,6 +941,7 @@ app.post('/api/auth/login', (req, res) => {
 
   return runWithTenantContext({ tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath }, () => {
     const db = getDb();
+    seedLicenseCatalogIntoDb(db);
     const uname = parsed.data.username.trim().toLowerCase();
     const now = Date.now();
     const row = db
@@ -422,7 +990,34 @@ app.post('/api/auth/login', (req, res) => {
         severity: 'warning',
         ipAddress: req.ip,
       });
+      if (!row) {
+        const activeUserCount = Number(
+          (db.prepare('SELECT COUNT(*) as c FROM users WHERE is_active = 1').get() as any)?.c || 0
+        );
+        if (activeUserCount === 0) {
+          return res.status(401).json({
+            error:
+              'Sistemde henüz kayıtlı kullanıcı hesabı bulunmuyor. Lütfen önce "İlk Kayıt & Aktivasyon" sekmesinden ilk yönetici hesabınızı oluşturun.',
+            needsRegistration: true,
+          });
+        }
+      }
       return res.status(401).json({ error: 'Kullanıcı adı veya şifre/PIN hatalı.' });
+    }
+
+    const licCheck = validateLicenseForUserLogin(
+      {
+        rawKey: parsed.data.licenseKey,
+        userId: row.id,
+        username: uname,
+        businessId: row.business_id,
+        userLicenseId: row.license_id,
+        userRole: row.role,
+      },
+      db
+    );
+    if (!licCheck.ok) {
+      return res.status(licCheck.status).json({ error: licCheck.error, licenseRequired: true });
     }
 
     // 2FA TOTP verification if enabled
@@ -470,6 +1065,7 @@ app.post('/api/auth/login', (req, res) => {
       userId: authUser.id,
       businessId: authUser.businessId,
       tenantId: authUser.businessId,
+      licenseId: licCheck.license.id,
       role: authUser.role,
       sessionVersion: authUser.sessionVersion,
       exp: now + 1000 * 60 * 60 * 24 * 7,
@@ -484,7 +1080,12 @@ app.post('/api/auth/login', (req, res) => {
       ipAddress: req.ip,
     });
 
-    return res.json({ token, user: authUser, tenantId: authUser.businessId });
+    return res.json({
+      token,
+      user: authUser,
+      tenantId: authUser.businessId,
+      license: getLicenseOverview({ userId: authUser.id, businessId: authUser.businessId, licenseId: licCheck.license.id }, db),
+    });
   });
 });
 
@@ -522,7 +1123,7 @@ app.post('/api/auth/logout-all', requireAuth, (req: AuthenticatedRequest, res) =
   res.json({ ok: true });
 });
 
-app.post('/api/auth/mfa/setup', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/auth/mfa/setup', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const secret = generateTotpSecret();
   const salt = getTenantKeySalt(req.authUser!.businessId);
   const enc = encryptForTenant(secret, req.authUser!.businessId, salt);
@@ -538,7 +1139,7 @@ app.post('/api/auth/mfa/setup', requireAuth, (req: AuthenticatedRequest, res) =>
   res.json({ secret, otpAuthUri });
 });
 
-app.post('/api/auth/mfa/enable', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/auth/mfa/enable', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ code: z.string().regex(/^\d{6}$/) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: '6 haneli doğrulama kodu giriniz.' });
@@ -568,7 +1169,7 @@ app.post('/api/auth/mfa/enable', requireAuth, (req: AuthenticatedRequest, res) =
   res.json({ ok: true, mfaEnabled: true });
 });
 
-app.post('/api/auth/mfa/disable', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/auth/mfa/disable', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ password: z.string().min(1), code: z.string().regex(/^\d{6}$/) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Mevcut şifre ve 6 haneli TOTP kodu gereklidir.' });
@@ -603,7 +1204,7 @@ app.post('/api/auth/mfa/disable', requireAuth, (req: AuthenticatedRequest, res) 
   res.json({ ok: true, mfaEnabled: false });
 });
 
-app.get('/api/users', requireAuth, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
+app.get('/api/users', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const users = db
     .prepare(
@@ -615,7 +1216,7 @@ app.get('/api/users', requireAuth, requirePermission((u) => u.permissions.canMan
   res.json({ users, roles });
 });
 
-app.post('/api/users', requireAuth, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
+app.post('/api/users', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     username: z.string().min(2).max(40).regex(/^[a-zA-Z0-9._-]+$/),
     fullName: z.string().min(2).max(80),
@@ -634,10 +1235,23 @@ app.post('/api/users', requireAuth, requirePermission((u) => u.permissions.canMa
   const { hash, salt } = hashPassword(parsed.data.password);
   const now = Date.now();
   const id = `usr-${now}-${Math.random().toString(36).slice(2, 6)}`;
+  const inheritedLicenseId = req.activeLicense?.id || req.authUser!.licenseId || null;
   db.prepare(
-    `INSERT INTO users (id, business_id, branch_id, username, full_name, role, password_hash, password_salt, is_active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-  ).run(id, req.authUser!.businessId, parsed.data.branchId, uname, parsed.data.fullName.trim(), parsed.data.role, hash, salt, now, now);
+    `INSERT INTO users (id, business_id, branch_id, username, full_name, role, password_hash, password_salt, license_id, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  ).run(
+    id,
+    req.authUser!.businessId,
+    parsed.data.branchId,
+    uname,
+    parsed.data.fullName.trim(),
+    parsed.data.role,
+    hash,
+    salt,
+    inheritedLicenseId,
+    now,
+    now
+  );
 
   writeAuditLog({
     businessId: req.authUser!.businessId,
@@ -652,7 +1266,7 @@ app.post('/api/users', requireAuth, requirePermission((u) => u.permissions.canMa
   res.status(201).json({ ok: true, id });
 });
 
-app.patch('/api/users/:id/toggle', requireAuth, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
+app.patch('/api/users/:id/toggle', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
   if (req.params.id === req.authUser!.id) {
     return res.status(400).json({ error: 'Aktif kendi yönetici hesabınızı pasifleştiremezsiniz.' });
   }
@@ -669,12 +1283,11 @@ app.patch('/api/users/:id/toggle', requireAuth, requirePermission((u) => u.permi
 // ============================================================================
 // 1. BUSINESS PROFILE & 22-SECTOR CONFIGURATION API
 // ============================================================================
-app.get('/api/business/profile', (req: AuthenticatedRequest, res) => {
-  const businessId = req.authUser?.businessId || 'biz-default';
-  res.json(getBusinessProfile(businessId));
+app.get('/api/business/profile', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(getBusinessProfile(req.authUser!.businessId));
 });
 
-app.put('/api/business/profile', requireAuth, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
+app.put('/api/business/profile', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     businessName: z.string().min(1).max(120).optional(),
     taxNumber: z.string().max(40).optional(),
@@ -692,6 +1305,7 @@ app.put('/api/business/profile', requireAuth, requirePermission((u) => u.permiss
       .record(z.string().max(80), z.unknown())
       .refine((v) => JSON.stringify(v).length <= 32_000, 'Kurulum yanıtları çok büyük')
       .optional(),
+    featureFlags: z.record(z.string().max(64), z.boolean()).optional(),
     seedSectorStarterCatalog: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -705,29 +1319,31 @@ app.put('/api/business/profile', requireAuth, requirePermission((u) => u.permiss
   res.json(updated);
 });
 
-app.get('/api/business/bi', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/business/bi', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getBusinessIntelligenceMetrics(req.authUser!.businessId));
 });
 
 // ============================================================================
 // 2. POS PRODUCTS, SERIAL/IMEI, BATCHES & MULTI-IMAGE API
 // ============================================================================
-app.get('/api/products', (req: AuthenticatedRequest, res) => {
+app.get('/api/products', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
-  const businessId = req.authUser?.businessId || 'biz-default';
+  const businessId = req.authUser!.businessId;
+  const sectorFilter = getActiveSectorSqlFilter(businessId);
   const rows = db
     .prepare(
-      `SELECT id, business_id as businessId, sector_key as sectorKey, barcode, plu_code as pluCode,
+      `SELECT id, business_id as businessId, COALESCE(NULLIF(TRIM(sector_key), ''), 'market') as sectorKey,
+              barcode, plu_code as pluCode,
               manufacturer_code as manufacturerCode, name, brand, model, category_name as category,
               unit, price, cost_price as costPrice, vat_rate as vatRate, stock,
               min_stock_alert as minStockAlert, expiry_date as expiryDate,
               is_weighable as isWeighable, has_serial_imei as hasSerialImei, has_lot_tracking as hasLotTracking,
               attributes_json, unit_conversions_json, favorite, emoji, image, confidence_score as confidenceScore
        FROM products
-       WHERE business_id = ? AND status = 'active'
+       WHERE business_id = ? AND status = 'active' AND ${sectorFilter.sqlClause}
        ORDER BY created_at ASC`
     )
-    .all(businessId) as any[];
+    .all(businessId, ...sectorFilter.params) as any[];
 
   res.json(
     rows.map((r) => {
@@ -745,6 +1361,7 @@ app.get('/api/products', (req: AuthenticatedRequest, res) => {
       }
       return {
         ...r,
+        sectorKey: r.sectorKey || 'market',
         isWeighable: Boolean(r.isWeighable),
         hasSerialImei: Boolean(r.hasSerialImei),
         hasLotTracking: Boolean(r.hasLotTracking),
@@ -784,7 +1401,7 @@ const PosProductSchema = z.object({
   image: z.string().max(400000).optional(),
 });
 
-app.post('/api/products/upsert', requireAuth, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager' || u.role === 'warehouse' || u.permissions.canEditPrice), (req: AuthenticatedRequest, res) => {
+app.post('/api/products/upsert', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager' || u.role === 'warehouse' || u.permissions.canEditPrice), (req: AuthenticatedRequest, res) => {
   const parsed = PosProductSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Geçersiz ürün verisi', details: parsed.error.flatten() });
@@ -843,7 +1460,7 @@ app.post('/api/products/upsert', requireAuth, requirePermission((u) => u.role ==
     ).run(
       p.id,
       businessId,
-      p.sectorKey || 'market',
+      p.sectorKey || getBusinessProfile(businessId).primarySector || 'market',
       p.barcode,
       p.pluCode || null,
       p.manufacturerCode || null,
@@ -900,10 +1517,14 @@ app.post('/api/products/upsert', requireAuth, requirePermission((u) => u.role ==
     });
   });
 
+  if (existing && existing.price !== p.price) {
+    scheduleAutoPluSyncForProduct(businessId, p.id);
+  }
+
   res.json({ ok: true, id: p.id });
 });
 
-app.delete('/api/products/:id', requireAuth, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager'), (req: AuthenticatedRequest, res) => {
+app.delete('/api/products/:id', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager'), (req: AuthenticatedRequest, res) => {
   const { id } = req.params;
   if (!id || id.length > 80) return res.status(400).json({ error: 'Geçersiz ürün kimliği' });
   const db = getDb();
@@ -921,21 +1542,21 @@ app.delete('/api/products/:id', requireAuth, requirePermission((u) => u.role ===
   res.json({ ok: true, archived: result.changes > 0 });
 });
 
-app.get('/api/products/:id/serials', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/products/:id/serials', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare('SELECT * FROM product_serials_imei WHERE product_id = ? AND business_id = ? ORDER BY created_at DESC')
     .all(req.params.id, req.authUser!.businessId);
   res.json(rows);
 });
 
-app.post('/api/products/:id/serials', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/products/:id/serials', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     serialOrImei: z.string().min(4).max(60),
     warrantyMonths: z.number().int().min(0).max(120).default(24),
     notes: z.string().max(200).optional(),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz IMEI / Seri numarası' });
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz seri numarası / cihaz kodu' });
 
   const ownedProd = getDb()
     .prepare('SELECT id FROM products WHERE id = ? AND business_id = ?')
@@ -958,14 +1579,14 @@ app.post('/api/products/:id/serials', requireAuth, (req: AuthenticatedRequest, r
       .run(id, req.authUser!.businessId, req.params.id, parsed.data.serialOrImei.trim(), parsed.data.warrantyMonths, warrantyEnd, parsed.data.notes || null, now);
     res.status(201).json({ ok: true, id });
   } catch {
-    res.status(409).json({ error: 'Bu IMEI / Seri Numarası zaten sistemde kayıtlı.' });
+    res.status(409).json({ error: 'Bu seri numarası zaten sistemde kayıtlı.' });
   }
 });
 
 // ============================================================================
 // 3. ATOMIC SALES, SHIFTS, Z-REPORTS, CUSTOMERS & OFFLINE SYNC
 // ============================================================================
-app.get('/api/sales', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/sales', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(listSalesFromDb(req.authUser!.businessId));
 });
 
@@ -1114,7 +1735,7 @@ function validateSaleBusinessRules(
   return { ok: true };
 }
 
-app.post('/api/sales/complete', requireAuth, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
+app.post('/api/sales/complete', requireAuth, requireActiveLicense, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
   const parsed = CompleteSaleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz satış verisi', details: parsed.error.flatten() });
 
@@ -1130,10 +1751,28 @@ app.post('/api/sales/complete', requireAuth, rejectRawCardPayload, (req: Authent
     cashier: req.authUser!.fullName,
     userId: req.authUser!.id,
   });
-  res.status(result.deduplicated ? 200 : 201).json(result);
+
+  if (!result.deduplicated) {
+    evaluateAndRecordSaleAnomaly({
+      businessId: req.authUser!.businessId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      status: result.sale.status,
+      discountTotal: result.sale.discountTotal,
+      subtotal: result.sale.subtotal,
+      grandTotal: result.sale.grandTotal,
+      saleId: result.sale.id,
+    });
+  }
+  const digitalReceipt = createOrGetDigitalReceipt(result.sale.id, req.authUser!.businessId);
+
+  res.status(result.deduplicated ? 200 : 201).json({
+    ...result,
+    digitalReceiptToken: digitalReceipt?.token || null,
+  });
 });
 
-app.post('/api/sync/push', requireAuth, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
+app.post('/api/sync/push', requireAuth, requireActiveLicense, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     queuedSales: z.array(CompleteSaleSchema).min(1).max(200),
   });
@@ -1171,7 +1810,7 @@ app.post('/api/sync/push', requireAuth, rejectRawCardPayload, (req: Authenticate
   res.json({ ok: true, syncedCount: syncedIds.length, deduplicatedCount, syncedIds });
 });
 
-app.get('/api/sync/logs', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/sync/logs', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const logs = getDb()
     .prepare('SELECT * FROM offline_sync_log WHERE business_id = ? ORDER BY synced_at DESC LIMIT 100')
     .all(req.authUser!.businessId);
@@ -1179,14 +1818,14 @@ app.get('/api/sync/logs', requireAuth, (req: AuthenticatedRequest, res) => {
 });
 
 // Tokenized Payment Records & Verified Webhooks (PCI-DSS Safe)
-app.get('/api/payments/transactions', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/payments/transactions', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare('SELECT * FROM payment_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 100')
     .all(req.authUser!.businessId);
   res.json(rows);
 });
 
-app.post('/api/payments/tokenize-record', requireAuth, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
+app.post('/api/payments/tokenize-record', requireAuth, requireActiveLicense, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     saleId: z.string().max(80).optional(),
     provider: z.enum(['iyzico', 'paytr', 'pos_terminal', 'other']),
@@ -1303,11 +1942,11 @@ app.post('/api/payments/webhook/:provider', (req, res) => {
   });
 });
 
-app.get('/api/z-reports', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/z-reports', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(listZReportsFromDb(req.authUser!.businessId));
 });
 
-app.post('/api/z-reports', requireAuth, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
+app.post('/api/z-reports', requireAuth, requireActiveLicense, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
   const zSchema = z.object({
     id: z.string().min(1).max(80),
     reportNumber: z.number().int().positive(),
@@ -1346,14 +1985,14 @@ app.post('/api/z-reports', requireAuth, rejectRawCardPayload, (req: Authenticate
   res.status(201).json({ ok: true });
 });
 
-app.get('/api/customers', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/customers', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare('SELECT * FROM customers WHERE business_id = ? ORDER BY name ASC')
     .all(req.authUser!.businessId);
   res.json(rows);
 });
 
-app.post('/api/customers', requireAuth, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
+app.post('/api/customers', requireAuth, requireActiveLicense, rejectRawCardPayload, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     id: z.string().optional(),
     name: z.string().min(2).max(120),
@@ -1382,7 +2021,7 @@ app.post('/api/customers', requireAuth, rejectRawCardPayload, (req: Authenticate
   res.status(201).json({ ok: true, id });
 });
 
-app.post('/api/customers/:id/payment', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/customers/:id/payment', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ amount: z.number().finite().positive(), note: z.string().max(160).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçerli tahsilat tutarı girin' });
@@ -1405,14 +2044,14 @@ app.post('/api/customers/:id/payment', requireAuth, (req: AuthenticatedRequest, 
   res.json({ ok: true, nextBalance });
 });
 
-app.get('/api/cash-movements', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/cash-movements', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare('SELECT * FROM cash_movements WHERE business_id = ? ORDER BY created_at DESC LIMIT 200')
     .all(req.authUser!.businessId);
   res.json(rows);
 });
 
-app.post('/api/cash-movements', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/cash-movements', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     type: z.enum(['cash_in', 'cash_out']),
     amount: z.number().finite().positive(),
@@ -1432,14 +2071,14 @@ app.post('/api/cash-movements', requireAuth, (req: AuthenticatedRequest, res) =>
   res.status(201).json({ ok: true, id });
 });
 
-app.get('/api/shifts', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/shifts', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const shifts = getDb()
     .prepare('SELECT * FROM cash_shifts WHERE business_id = ? ORDER BY opened_at DESC LIMIT 30')
     .all(req.authUser!.businessId);
   res.json(shifts);
 });
 
-app.post('/api/shifts/open', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/shifts/open', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ openingFloat: z.number().nonnegative().default(0) });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kasa açılış tutarı' });
@@ -1459,7 +2098,7 @@ app.post('/api/shifts/open', requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(201).json({ ok: true, id });
 });
 
-app.post('/api/shifts/close', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/shifts/close', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ closingCounted: z.number().nonnegative() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kasa sayım tutarı' });
@@ -1490,32 +2129,38 @@ app.post('/api/shifts/close', requireAuth, (req: AuthenticatedRequest, res) => {
 // ============================================================================
 // 4. WAREHOUSES, SUPPLIERS, PURCHASE ORDERS, CAMPAIGNS, BRANCHES, E-INVOICE, WEBHOOKS
 // ============================================================================
-app.get('/api/warehouses', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/warehouses', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
+  const bizId = req.authUser!.businessId;
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
   const warehouses = db
     .prepare('SELECT * FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, name ASC')
-    .all(req.authUser!.businessId);
+    .all(bizId);
   const stocks = db
     .prepare(
       `SELECT ws.*, w.name as warehouse_name, p.name as product_name, p.barcode
        FROM warehouse_stocks ws
        JOIN warehouses w ON w.id = ws.warehouse_id
        JOIN products p ON p.id = ws.product_id
-       WHERE w.business_id = ?`
+       WHERE w.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}`
     )
-    .all(req.authUser!.businessId);
+    .all(bizId, ...pSectorFilter.params);
   const movements = db
     .prepare(
       `SELECT sm.*, p.name as product_name
        FROM stock_movements sm
        JOIN products p ON p.id = sm.product_id
-       WHERE sm.business_id = ? ORDER BY sm.created_at DESC LIMIT 80`
+       WHERE sm.business_id = ? AND ${pSectorFilter.sqlClause} ORDER BY sm.created_at DESC LIMIT 80`
     )
-    .all(req.authUser!.businessId);
+    .all(bizId, ...pSectorFilter.params);
   res.json({ warehouses, stocks, movements });
 });
 
-app.post('/api/warehouses', requireAuth, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
+app.post('/api/warehouses', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({ name: z.string().min(2).max(80), code: z.string().min(2).max(20) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz depo bilgisi' });
@@ -1526,7 +2171,7 @@ app.post('/api/warehouses', requireAuth, requirePermission((u) => u.permissions.
   res.status(201).json({ ok: true, id });
 });
 
-app.post('/api/warehouses/transfer', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/warehouses/transfer', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     fromWarehouseId: z.string().min(1),
     toWarehouseId: z.string().min(1),
@@ -1576,7 +2221,7 @@ app.post('/api/warehouses/transfer', requireAuth, (req: AuthenticatedRequest, re
   res.json({ ok: true });
 });
 
-app.post('/api/warehouses/adjust', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/warehouses/adjust', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     productId: z.string().min(1),
     type: z.enum(['count_adjust', 'waste']),
@@ -1610,7 +2255,7 @@ app.post('/api/warehouses/adjust', requireAuth, (req: AuthenticatedRequest, res)
   res.json({ ok: true });
 });
 
-app.get('/api/suppliers', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/suppliers', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const suppliers = db.prepare('SELECT * FROM suppliers WHERE business_id = ? ORDER BY name ASC').all(req.authUser!.businessId);
   const purchaseOrders = db
@@ -1624,7 +2269,7 @@ app.get('/api/suppliers', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ suppliers, purchaseOrders });
 });
 
-app.post('/api/suppliers', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/suppliers', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     name: z.string().min(2).max(120),
     contactName: z.string().max(80).optional(),
@@ -1640,7 +2285,7 @@ app.post('/api/suppliers', requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(201).json({ ok: true, id });
 });
 
-app.post('/api/purchase-orders', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/purchase-orders', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     supplierId: z.string().min(1),
     items: z.array(z.object({ productId: z.string(), quantity: z.number().positive(), unitCost: z.number().nonnegative() })).min(1),
@@ -1680,7 +2325,7 @@ app.post('/api/purchase-orders', requireAuth, (req: AuthenticatedRequest, res) =
   res.status(201).json({ ok: true, id, orderNo });
 });
 
-app.post('/api/purchase-orders/:id/receive', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/purchase-orders/:id/receive', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const po = db
     .prepare('SELECT * FROM purchase_orders WHERE id = ? AND business_id = ?')
@@ -1714,11 +2359,11 @@ app.post('/api/purchase-orders/:id/receive', requireAuth, (req: AuthenticatedReq
   res.json({ ok: true });
 });
 
-app.get('/api/campaigns', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/campaigns', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM campaigns WHERE business_id = ? ORDER BY created_at DESC').all(req.authUser!.businessId));
 });
 
-app.post('/api/campaigns', requireAuth, requirePermission((u) => u.permissions.canEditPrice || u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
+app.post('/api/campaigns', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canEditPrice || u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     name: z.string().min(2).max(120),
     campaignType: z.enum(['percent_discount', 'buy_x_pay_y', 'category_discount', 'fixed_bundle']),
@@ -1738,11 +2383,11 @@ app.post('/api/campaigns', requireAuth, requirePermission((u) => u.permissions.c
   res.status(201).json({ ok: true, id });
 });
 
-app.get('/api/branches', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/branches', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM branches WHERE business_id = ? ORDER BY is_main DESC, name ASC').all(req.authUser!.businessId));
 });
 
-app.post('/api/branches', requireAuth, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
+app.post('/api/branches', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({ name: z.string().min(2).max(100), code: z.string().min(2).max(20), address: z.string().max(200).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz şube bilgisi' });
@@ -1753,11 +2398,11 @@ app.post('/api/branches', requireAuth, requirePermission((u) => u.permissions.ca
   res.status(201).json({ ok: true, id });
 });
 
-app.get('/api/einvoice/queue', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/einvoice/queue', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM einvoice_queue WHERE business_id = ? ORDER BY created_at DESC LIMIT 80').all(req.authUser!.businessId));
 });
 
-app.post('/api/einvoice/queue', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/einvoice/queue', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     saleId: z.string().optional(),
     docType: z.enum(['e_fatura', 'e_arsiv']).default('e_arsiv'),
@@ -1785,11 +2430,11 @@ app.post('/api/einvoice/queue', requireAuth, (req: AuthenticatedRequest, res) =>
   res.status(201).json({ ok: true, id });
 });
 
-app.get('/api/webhooks', requireAuth, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
+app.get('/api/webhooks', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM webhooks WHERE business_id = ? ORDER BY created_at DESC').all(req.authUser!.businessId));
 });
 
-app.post('/api/webhooks', requireAuth, requirePermission((u) => u.permissions.canAccessSettings), async (req: AuthenticatedRequest, res) => {
+app.post('/api/webhooks', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({ name: z.string().min(2).max(80), targetUrl: z.string().url(), eventType: z.string().min(2).max(60) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz webhook verisi' });
@@ -1802,23 +2447,23 @@ app.post('/api/webhooks', requireAuth, requirePermission((u) => u.permissions.ca
   res.status(201).json({ ok: true, id });
 });
 
-app.get('/api/notifications', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/notifications', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM notifications WHERE business_id = ? ORDER BY created_at DESC LIMIT 60').all(req.authUser!.businessId));
 });
 
-app.post('/api/notifications/:id/read', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/notifications/:id/read', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   getDb().prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND business_id = ?').run(req.params.id, req.authUser!.businessId);
   res.json({ ok: true });
 });
 
-app.get('/api/audit-logs', requireAuth, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canApproveRefundVoid), (req: AuthenticatedRequest, res) => {
+app.get('/api/audit-logs', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canApproveRefundVoid), (req: AuthenticatedRequest, res) => {
   res.json(getDb().prepare('SELECT * FROM audit_logs WHERE business_id = ? ORDER BY created_at DESC LIMIT 200').all(req.authUser!.businessId));
 });
 
 // ============================================================================
 // 5. AI BUSINESS ASSISTANT & IMAGE UPLOAD / SELECTION API
 // ============================================================================
-app.post('/api/ai/assistant', requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/ai/assistant', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
   const schema = z.object({ question: z.string().min(2).max(600) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçerli bir soru girin.' });
@@ -1826,7 +2471,7 @@ app.post('/api/ai/assistant', requireAuth, async (req: AuthenticatedRequest, res
   res.json(result);
 });
 
-app.post('/api/assistant/chat', async (req: AuthenticatedRequest, res) => {
+app.post('/api/assistant/chat', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     question: z.string().min(1).max(600),
     currentScreen: z.string().max(80).optional(),
@@ -1835,14 +2480,14 @@ app.post('/api/assistant/chat', async (req: AuthenticatedRequest, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Lütfen sorunuzu yazın.' });
   const result = await askPosAssistantChat({
     question: parsed.data.question,
-    businessId: req.authUser?.businessId || 'biz-default',
+    businessId: req.authUser!.businessId,
     currentScreen: parsed.data.currentScreen,
-    isAuthenticated: Boolean(req.authUser),
+    isAuthenticated: true,
   });
   res.json(result);
 });
 
-app.post('/api/assistant/tts', async (req, res) => {
+app.post('/api/assistant/tts', requireAuth, requireActiveLicense, async (req, res) => {
   const schema = z.object({
     text: z.string().min(1).max(320),
     voiceName: z.string().max(32).optional(),
@@ -1857,7 +2502,7 @@ app.post('/api/assistant/tts', async (req, res) => {
   res.json(audioRes);
 });
 
-app.get('/api/images/product/:productId', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/images/product/:productId', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare(
       `SELECT pi.* FROM product_images pi
@@ -1869,7 +2514,7 @@ app.get('/api/images/product/:productId', requireAuth, (req: AuthenticatedReques
   res.json(rows);
 });
 
-app.post('/api/images/upload', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/images/upload', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     productId: z.string().min(1).max(80),
     base64DataUrl: z.string().min(30).max(5_500_000),
@@ -1891,7 +2536,7 @@ app.post('/api/images/upload', requireAuth, (req: AuthenticatedRequest, res) => 
   }
 });
 
-app.post('/api/images/select-primary', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/images/select-primary', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({ productId: z.string().min(1), imageId: z.string().min(1) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz görsel seçimi' });
@@ -1908,11 +2553,11 @@ app.post('/api/images/select-primary', requireAuth, (req: AuthenticatedRequest, 
 // ============================================================================
 // 6. DATABASE BACKUPS, ENCRYPTED ARCHIVES, SECURITY OVERVIEW & KVKK
 // ============================================================================
-app.get('/api/backups', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.get('/api/backups', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   res.json(listDatabaseBackups(req.authUser!.businessId));
 });
 
-app.post('/api/backups/create', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.post('/api/backups/create', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   try {
     const backup = createDatabaseBackup('manual', req.authUser!.businessId);
     writeAuditLog({
@@ -1929,7 +2574,7 @@ app.post('/api/backups/create', requireAuth, requirePermission((u) => u.permissi
   }
 });
 
-app.post('/api/backups/create-encrypted', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.post('/api/backups/create-encrypted', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   try {
     const backup = createEncryptedDatabaseBackup('secure', req.authUser!.businessId);
     writeAuditLog({
@@ -1946,7 +2591,7 @@ app.post('/api/backups/create-encrypted', requireAuth, requirePermission((u) => 
   }
 });
 
-app.post('/api/backups/verify', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.post('/api/backups/verify', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   const schema = z.object({ filename: z.string().min(3).max(120) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz dosya adı' });
@@ -1957,7 +2602,7 @@ app.post('/api/backups/verify', requireAuth, requirePermission((u) => u.permissi
   }
 });
 
-app.post('/api/backups/restore', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.post('/api/backups/restore', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   const schema = z.object({ filename: z.string().min(3).max(120) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz dosya adı' });
@@ -1978,14 +2623,25 @@ app.post('/api/backups/restore', requireAuth, requirePermission((u) => u.permiss
   }
 });
 
-app.get('/api/security/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/security/overview', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const tenantId = req.authUser!.businessId;
   const backups = listDatabaseBackups(tenantId);
   const encryptedCount = backups.filter((b) => b.encrypted).length;
   const auditChain = verifyAuditHashChain(tenantId);
+  const localPolicy = getLocalSecurityPolicy();
+  const license = getLicenseOverview({
+    userId: req.authUser!.id,
+    businessId: tenantId,
+    licenseId: req.activeLicense?.id || req.authUser!.licenseId,
+  });
   res.json({
     tenantId,
     isolatedDatabase: isValidIsolatedTenantId(tenantId),
+    localDatabasePath: getDbPath(),
+    zeroCloudCustomerDb: true,
+    requireLoginOnStartup: localPolicy.requireLoginOnStartup,
+    licenseEnforced: true,
+    license,
     registeredTenantsCount: listRegisteredTenants().length,
     mfaEnabled: Boolean(req.authUser!.mfaEnabled),
     sessionVersion: req.authUser!.sessionVersion || 1,
@@ -1996,18 +2652,41 @@ app.get('/api/security/overview', requireAuth, (req: AuthenticatedRequest, res) 
     encryptionKeyConfigured: Boolean(process.env.MASTER_ENCRYPTION_KEY && process.env.MASTER_ENCRYPTION_KEY.length >= 16),
     pciZeroCardStorage: true,
     operationalNotices: [
-      'Üretim ortamında HTTPS/TLS sonlandırma (Reverse Proxy / Sertifika) ve kalıcı MASTER_ENCRYPTION_KEY / SESSION_SECRET ortam değişkenleri zorunludur.',
+      'Sisteme erişim yalnızca kullanıcı adı, şifre ve aktif lisans anahtarı doğrulamasıyla mümkündür.',
+      'Tüm müşteri, ürün, satış ve stok kayıtları yalnızca kullanıcının bilgisayarındaki yerel SQLite veritabanında tutulur; buluta müşteri kaydı yazılmaz.',
       'Ödeme entegrasyonlarında yalnızca ödeme sağlayıcı tokenizasyonu ve HMAC webhook doğrulaması desteklenir; ham kart verisi reddedilir.',
     ],
   });
 });
 
-app.post('/api/security/audit-verify', requireAuth, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canApproveRefundVoid), (req: AuthenticatedRequest, res) => {
+app.put('/api/security/local-lock', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin' || u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({ requireLoginOnStartup: z.boolean() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kilit ayarı.' });
+  if (!parsed.data.requireLoginOnStartup) {
+    return res.status(403).json({
+      error: 'Lisans ve kullanıcı şifre kilidi güvenlik gereği kapatılamaz.',
+    });
+  }
+  const saved = setLocalSecurityPolicy(true);
+  writeAuditLog({
+    businessId: req.authUser!.businessId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    action: 'LOCAL_PASSWORD_LOCK_UPDATED',
+    entityType: 'security',
+    details: saved,
+    ipAddress: req.ip,
+  });
+  res.json({ ok: true, ...saved });
+});
+
+app.post('/api/security/audit-verify', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canApproveRefundVoid), (req: AuthenticatedRequest, res) => {
   const result = verifyAuditHashChain(req.authUser!.businessId);
   res.json(result);
 });
 
-app.get('/api/security/kvkk/export/:customerId', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/security/kvkk/export/:customerId', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const customer = db
     .prepare('SELECT id, name, phone, address, balance, credit_limit, loyalty_points, notes, created_at FROM customers WHERE id = ? AND business_id = ?')
@@ -2027,7 +2706,7 @@ app.get('/api/security/kvkk/export/:customerId', requireAuth, (req: Authenticate
   res.json({ exportedAt: Date.now(), customer, transactions });
 });
 
-app.post('/api/security/kvkk/anonymize/:customerId', requireAuth, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
+app.post('/api/security/kvkk/anonymize/:customerId', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canManageUsers), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const customer = db
     .prepare('SELECT id, name FROM customers WHERE id = ? AND business_id = ?')
@@ -2047,6 +2726,142 @@ app.post('/api/security/kvkk/anonymize/:customerId', requireAuth, requirePermiss
     severity: 'warning',
   });
   res.json({ ok: true, anonymizedName: anonName });
+});
+
+// ============================================================================
+// 6B. SYSTEM COMPATIBILITY DIAGNOSTICS & CENTRAL GITHUB AUTO-UPDATER API
+// ============================================================================
+app.post('/api/system/diagnostics', requireAuth, requireActiveLicense, async (req: Request, res: Response) => {
+  try {
+    const schema = z.object({
+      screenWidth: z.number().int().positive().max(16384).optional(),
+      screenHeight: z.number().int().positive().max(16384).optional(),
+      devicePixelRatio: z.number().positive().max(8).optional(),
+      skipHardwareProbe: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    const hint = parsed.success ? parsed.data : undefined;
+    const report = await diagnoseSystemCompatibility(hint, {
+      skipHardwareProbe: Boolean(hint?.skipHardwareProbe),
+    });
+    res.json(report);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Sistem donanım taraması başarısız.' });
+  }
+});
+
+app.get('/api/updates/status', requireAuth, requireActiveLicense, (_req: AuthenticatedRequest, res: Response) => {
+  res.json(getUpdateStatus());
+});
+
+app.get('/api/updates/history', requireAuth, requireActiveLicense, (_req: AuthenticatedRequest, res: Response) => {
+  res.json(getUpdateHistory());
+});
+
+app.post('/api/updates/check', requireAuth, requireActiveLicense, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = await checkForUpdates();
+    res.json(status);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Güncelleme denetimi başarısız.' });
+  }
+});
+
+app.put('/api/updates/channel', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res: Response) => {
+  const schema = z.object({ channel: z.enum(['STABLE', 'BETA', 'DEVELOPER']) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme kanalı.' });
+  const updated = setUpdateChannel(parsed.data.channel);
+  writeAuditLog({
+    businessId: req.authUser!.businessId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    action: 'UPDATE_CHANNEL_CHANGED',
+    entityType: 'updater',
+    details: { channel: parsed.data.channel },
+    ipAddress: req.ip,
+  });
+  res.json(updated);
+});
+
+app.post('/api/updates/prepare', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = await prepareStagedUpdate();
+    writeAuditLog({
+      businessId: req.authUser!.businessId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      action: 'UPDATE_PACKAGE_PREPARED',
+      entityType: 'updater',
+      details: { version: status.availableUpdate?.version, backup: status.lastBackupBeforeUpdate },
+      ipAddress: req.ip,
+    });
+    res.json(status);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Güncelleme paketi hazırlanamadı.' });
+  }
+});
+
+app.post('/api/updates/repair', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = repairApplicationIntegrity();
+    writeAuditLog({
+      businessId: req.authUser!.businessId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      action: 'APP_REPAIR_EXECUTED',
+      entityType: 'updater',
+      details: result,
+      ipAddress: req.ip,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Uygulama onarımı başarısız.' });
+  }
+});
+
+app.post('/api/updates/rollback', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res: Response) => {
+  const schema = z.object({ reason: z.string().max(240).optional() });
+  const parsed = schema.safeParse(req.body || {});
+  const next = rollbackUpdate(parsed.success ? parsed.data.reason : undefined);
+  writeAuditLog({
+    businessId: req.authUser!.businessId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    action: 'UPDATE_ROLLBACK_TRIGGERED',
+    entityType: 'updater',
+    details: { previousVersion: next.previousVersion },
+    ipAddress: req.ip,
+  });
+  res.json(next);
+});
+
+app.post('/api/updates/clean-reinstall', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin'), (req: AuthenticatedRequest, res: Response) => {
+  const schema = z.object({
+    confirmed: z.boolean(),
+    confirmationText: z.string().min(4).max(80),
+    preserveCustomerDatabase: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Temiz kurulum onayı geçersiz.' });
+  }
+  try {
+    const out = prepareCleanReinstall(parsed.data);
+    writeAuditLog({
+      businessId: req.authUser!.businessId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      action: 'CLEAN_REINSTALL_PREPARED',
+      entityType: 'updater',
+      details: out,
+      severity: 'warning',
+      ipAddress: req.ip,
+    });
+    res.json(out);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Temiz kurulum hazırlanamadı.' });
+  }
 });
 
 // ============================================================================
@@ -2109,7 +2924,7 @@ function listInstalledHardwareDevices(businessId: string) {
   }));
 }
 
-app.get('/api/hardware/catalog', (_req, res) => {
+app.get('/api/hardware/catalog', requireAuth, requireActiveLicense, (_req, res) => {
   res.json({
     protocols: HARDWARE_PROTOCOLS,
     usbVendors: USB_VENDOR_MAP,
@@ -2117,14 +2932,14 @@ app.get('/api/hardware/catalog', (_req, res) => {
   });
 });
 
-app.get('/api/hardware/devices', (req: AuthenticatedRequest, res) => {
-  const businessId = req.authUser?.businessId || getActiveTenantId();
+app.get('/api/hardware/devices', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const businessId = req.authUser!.businessId;
   res.json({
     devices: listInstalledHardwareDevices(businessId),
   });
 });
 
-app.delete('/api/hardware/devices/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+app.delete('/api/hardware/devices/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const businessId = req.authUser!.businessId;
   const info = getDb()
     .prepare('DELETE FROM hardware_devices WHERE id = ? AND business_id = ?')
@@ -2143,12 +2958,12 @@ app.delete('/api/hardware/devices/:id', requireAuth, (req: AuthenticatedRequest,
   res.json({ ok: true });
 });
 
-app.get('/api/hardware/config', (req: AuthenticatedRequest, res) => {
-  const businessId = req.authUser?.businessId || getActiveTenantId();
+app.get('/api/hardware/config', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const businessId = req.authUser!.businessId;
   res.json(getHardwareConfigsForBusiness(businessId));
 });
 
-app.post('/api/hardware/config', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/config', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     key: z.enum(['scale', 'printer', 'okc', 'scanner', 'drawer', 'vfd']),
     config: z.record(z.string(), z.unknown()),
@@ -2167,7 +2982,7 @@ app.post('/api/hardware/config', requireAuth, (req: AuthenticatedRequest, res) =
   res.json({ ok: true });
 });
 
-app.post('/api/hardware/scan', requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/scan', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     browserDevices: z
       .array(
@@ -2189,7 +3004,7 @@ app.post('/api/hardware/scan', requireAuth, async (req: AuthenticatedRequest, re
           tcpPort: z.number().int().min(1).max(65535),
         })
       )
-      .max(16)
+      .max(24)
       .optional(),
   });
 
@@ -2419,7 +3234,7 @@ function persistHardwareInstallBatch(
   };
 }
 
-app.post('/api/hardware/auto-install', requireAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/auto-install', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const payloadSchema = z.object({
     devices: z.array(HardwareInstallItemSchema).min(1).max(20),
   });
@@ -2438,7 +3253,7 @@ app.post('/api/hardware/auto-install', requireAuth, (req: AuthenticatedRequest, 
   res.json({ ok: true, ...persisted });
 });
 
-app.post('/api/hardware/ai-auto-setup', requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     browserDevices: z
       .array(
@@ -2460,7 +3275,7 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, async (req: AuthenticatedRe
           tcpPort: z.number().int().min(1).max(65535),
         })
       )
-      .max(16)
+      .max(24)
       .optional(),
     includeSectorBaselineIfEmpty: z.boolean().default(true),
   });
@@ -2563,7 +3378,7 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, async (req: AuthenticatedRe
   });
 });
 
-app.post('/api/hardware/okc/test-tcp', requireAuth, async (req, res) => {
+app.post('/api/hardware/okc/test-tcp', requireAuth, requireActiveLicense, async (req, res) => {
   const schema = z.object({
     ipAddress: z.string().min(1).max(120),
     tcpPort: z.number().int().min(1).max(65535).default(5000),
@@ -2577,11 +3392,39 @@ app.post('/api/hardware/okc/test-tcp', requireAuth, async (req, res) => {
   res.json(result);
 });
 
-app.post('/api/hardware/scale/test-tcp', requireAuth, async (req, res) => {
+const SCALE_PROTOCOL_ENUM = z.enum([
+  'CAS',
+  'ACLAS',
+  'DIGI',
+  'BIZERBA',
+  'DIBAL',
+  'ISHIDA',
+  'RONGTA',
+  'METTLER_TOLEDO',
+  'AVERY_BERKEL',
+  'DIKOMSAN',
+  'TEM',
+  'DESIS',
+  'BAYKON',
+  'ESIT',
+  'EPELSA',
+  'MARQUES',
+  'T_SCALE',
+  'JADEVER',
+  'OHAUS',
+  'SARTORIUS',
+  'KERN',
+  'DATALOGIC',
+  'HONEYWELL',
+  'ZEBRA_SCALE',
+  'CUSTOM',
+]);
+
+app.post('/api/hardware/scale/test-tcp', requireAuth, requireActiveLicense, async (req, res) => {
   const schema = z.object({
     ipAddress: z.string().min(1).max(120),
     tcpPort: z.number().int().min(1).max(65535),
-    protocol: z.enum(['CAS', 'TEM', 'DIKOMSAN', 'DESIS', 'METTLER_TOLEDO', 'AVERY_BERKEL', 'CUSTOM']).default('CAS'),
+    protocol: SCALE_PROTOCOL_ENUM.default('CAS'),
     pollCommand: z.string().max(32).optional(),
     customRegex: z.string().max(120).optional(),
   });
@@ -2593,7 +3436,7 @@ app.post('/api/hardware/scale/test-tcp', requireAuth, async (req, res) => {
   res.json(result);
 });
 
-app.post('/api/hardware/printer/send-tcp', requireAuth, async (req, res) => {
+app.post('/api/hardware/printer/send-tcp', requireAuth, requireActiveLicense, async (req, res) => {
   const schema = z.object({
     ipAddress: z.string().min(1).max(120),
     tcpPort: z.number().int().min(1).max(65535).default(9100),
@@ -2608,14 +3451,346 @@ app.post('/api/hardware/printer/send-tcp', requireAuth, async (req, res) => {
   res.json(result);
 });
 
+const scaleSettingsSchema = z
+  .object({
+    barcodeFormat: z.enum(['EAN13_27', 'EAN13_28', 'EAN13_29', 'EAN13_20']).optional(),
+    departmentCode: z.string().min(1).max(4).optional(),
+    currencySymbol: z.enum(['TL', 'TRY', 'USD', 'EUR']).optional(),
+    priceDecimals: z.union([z.literal(2), z.literal(3)]).optional(),
+    weightDecimals: z.union([z.literal(2), z.literal(3)]).optional(),
+    defaultTareGrams: z.number().int().min(0).max(9999).optional(),
+    defaultShelfLifeDays: z.number().int().min(0).max(3650).optional(),
+    labelFormatId: z.number().int().min(1).max(99).optional(),
+    headerLine1: z.string().max(48).optional(),
+    headerLine2: z.string().max(48).optional(),
+    footerMessage: z.string().max(64).optional(),
+    autoPrintLabel: z.boolean().optional(),
+    autoZeroOnPowerOn: z.boolean().optional(),
+    beepOnKey: z.boolean().optional(),
+    autoPriceSync: z.boolean().optional(),
+    hotkeyPresetCount: z.number().int().min(14).max(224).optional(),
+    dateDisplayFormat: z.enum(['DD.MM.YYYY', 'YYYY-MM-DD', 'DD/MM/YY']).optional(),
+  })
+  .optional();
+
+const scaleProfileUpsertSchema = z.object({
+  id: z.string().max(80).optional(),
+  name: z.string().min(2).max(100),
+  brand: z.string().min(2).max(60),
+  model: z.string().min(1).max(60),
+  connectionType: z
+    .enum(['ethernet_tcp', 'usb_serial', 'rs232_serial', 'bluetooth_spp', 'bluetooth_ble'])
+    .default('ethernet_tcp'),
+  ipAddress: z.string().max(120).optional().default('192.168.1.50'),
+  tcpPort: z.number().int().min(1).max(65535).optional().default(4001),
+  serialPort: z.string().max(80).optional().default('COM3'),
+  baudRate: z.number().int().min(1200).max(230400).optional().default(9600),
+  bluetoothAddress: z.string().max(120).optional().default(''),
+  protocol: SCALE_PROTOCOL_ENUM.default('CAS'),
+  isActive: z.boolean().optional().default(true),
+  settings: scaleSettingsSchema,
+});
+
+function upsertScaleProfileHandler(req: AuthenticatedRequest, res: Response, forcedId?: string) {
+  const parsed = scaleProfileUpsertSchema.safeParse({
+    ...(req.body || {}),
+    ...(forcedId ? { id: forcedId } : {}),
+  });
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz terazi profili verisi' });
+  }
+  const d = parsed.data;
+  if (d.connectionType === 'ethernet_tcp') {
+    const cleanIp = (d.ipAddress || '').trim();
+    if (cleanIp.length < 3 || isBlockedInternalHardwareHost(cleanIp)) {
+      return res.status(400).json({ error: 'Geçersiz veya engellenmiş Ethernet terazi IP adresi' });
+    }
+  }
+
+  const bizId = req.authUser!.businessId;
+  let businessName: string | undefined;
+  try {
+    businessName = getBusinessProfile(bizId).businessName;
+  } catch {
+    businessName = undefined;
+  }
+
+  const now = Date.now();
+  const id = d.id || `scl-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const existing = getDb()
+    .prepare('SELECT * FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
+    .get(id, bizId) as ScalePluProfileRow | undefined;
+
+  const mergedSettings = {
+    ...parseScaleSettings(existing?.settings_json, businessName),
+    ...(d.settings || {}),
+  };
+
+  getDb()
+    .prepare(
+      `INSERT INTO scale_plu_profiles (
+         id, business_id, name, brand, model, connection_type, ip_address, tcp_port, serial_port, baud_rate, bluetooth_address, protocol, settings_json, is_active, created_at, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         brand = excluded.brand,
+         model = excluded.model,
+         connection_type = excluded.connection_type,
+         ip_address = excluded.ip_address,
+         tcp_port = excluded.tcp_port,
+         serial_port = excluded.serial_port,
+         baud_rate = excluded.baud_rate,
+         bluetooth_address = excluded.bluetooth_address,
+         protocol = excluded.protocol,
+         settings_json = excluded.settings_json,
+         is_active = excluded.is_active,
+         updated_at = excluded.updated_at`
+    )
+    .run(
+      id,
+      bizId,
+      d.name.trim(),
+      d.brand.trim(),
+      d.model.trim(),
+      d.connectionType,
+      d.connectionType === 'ethernet_tcp' ? d.ipAddress.trim() : (d.ipAddress || '0.0.0.0').trim(),
+      d.tcpPort,
+      (d.serialPort || 'COM3').trim(),
+      d.baudRate,
+      (d.bluetoothAddress || '').trim(),
+      d.protocol,
+      JSON.stringify(mergedSettings),
+      d.isActive ? 1 : 0,
+      now,
+      now
+    );
+
+  const savedRow = getDb()
+    .prepare('SELECT * FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
+    .get(id, bizId) as ScalePluProfileRow;
+  const scale = mapScaleProfileRow(savedRow, businessName);
+  return res.status(forcedId ? 200 : 201).json({ ok: true, id, scale });
+}
+
+// Multi-Scale Universal Programming Routes (IP TCP, USB Serial, RS-232, Bluetooth)
+app.get('/api/hardware/scales', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const bizId = req.authUser!.businessId;
+  let businessName: string | undefined;
+  try {
+    businessName = getBusinessProfile(bizId).businessName;
+  } catch {
+    businessName = undefined;
+  }
+  const rows = getDb()
+    .prepare('SELECT * FROM scale_plu_profiles WHERE business_id = ? ORDER BY created_at DESC')
+    .all(bizId) as ScalePluProfileRow[];
+  res.json(rows.map((r) => mapScaleProfileRow(r, businessName)));
+});
+
+app.post('/api/hardware/scales', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  upsertScaleProfileHandler(req, res);
+});
+
+app.put('/api/hardware/scales/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  upsertScaleProfileHandler(req, res, String(req.params.id));
+});
+
+app.delete('/api/hardware/scales/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const resDel = getDb()
+    .prepare('DELETE FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
+    .run(req.params.id, req.authUser!.businessId);
+  res.json({ ok: true, deleted: resDel.changes > 0 });
+});
+
+app.get('/api/hardware/scales/plu-catalog', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const items = getScalePluCatalog(req.authUser!.businessId);
+  res.json({ items, defaultSettings: DEFAULT_SCALE_PROGRAMMING_SETTINGS });
+});
+
+app.get('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const hotkeys = getScaleHotkeys(req.authUser!.businessId, String(req.params.id));
+  res.json({ scaleId: req.params.id, hotkeys });
+});
+
+app.put('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    assignments: z
+      .array(
+        z.object({
+          keyNumber: z.number().int().min(1).max(224),
+          productId: z.string().min(1).max(80),
+          pluCode: z.string().min(1).max(16),
+          labelOverride: z.string().max(40).optional(),
+        })
+      )
+      .max(224),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz hızlı tuş atama listesi' });
+  }
+  const scaleExists = getDb()
+    .prepare('SELECT id FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
+    .get(req.params.id, req.authUser!.businessId);
+  if (!scaleExists) {
+    return res.status(404).json({ error: 'Terazi profili bulunamadı' });
+  }
+  const hotkeys = saveScaleHotkeys(req.authUser!.businessId, String(req.params.id), parsed.data.assignments);
+  res.json({ ok: true, hotkeys });
+});
+
+app.post('/api/hardware/scales/sync-plu', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    scaleIds: z.array(z.string().max(80)).optional(),
+    productIds: z.array(z.string().max(80)).optional(),
+    weighableOnly: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz PLU senkronizasyon isteği' });
+
+  const summary = await syncPluToScales({
+    businessId: req.authUser!.businessId,
+    scaleIds: parsed.data.scaleIds,
+    productIds: parsed.data.productIds,
+    weighableOnly: parsed.data.weighableOnly,
+  });
+  res.json(summary);
+});
+
+app.post('/api/hardware/scales/program', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    action: z
+      .enum([
+        'sync_plu',
+        'push_price',
+        'sync_settings',
+        'sync_hotkeys',
+        'sync_all',
+        'clear_plu',
+        'sync_clock',
+        'test_label',
+        'zero',
+        'tare',
+      ])
+      .default('sync_plu'),
+    scaleIds: z.array(z.string().max(80)).optional(),
+    productIds: z.array(z.string().max(80)).optional(),
+    weighableOnly: z.boolean().optional(),
+    priceOverrides: z.record(z.string(), z.number().positive()).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz terazi programlama komutu' });
+  }
+  const summary = await programScaleTargets({
+    businessId: req.authUser!.businessId,
+    action: parsed.data.action as ScaleProgramAction,
+    scaleIds: parsed.data.scaleIds,
+    productIds: parsed.data.productIds,
+    weighableOnly: parsed.data.weighableOnly,
+    priceOverrides: parsed.data.priceOverrides,
+  });
+  res.json(summary);
+});
+
+app.post('/api/hardware/scales/quick-price', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    updates: z
+      .array(
+        z.object({
+          productId: z.string().min(1).max(80),
+          price: z.number().positive().max(1000000),
+          pluCode: z.string().max(16).optional(),
+          tareGrams: z.number().int().min(0).max(9999).optional(),
+          shelfLifeDays: z.number().int().min(0).max(3650).optional(),
+          isWeighable: z.boolean().optional(),
+        })
+      )
+      .min(1)
+      .max(200),
+    scaleIds: z.array(z.string().max(80)).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz terazi fiyat güncelleme verisi' });
+  }
+  const result = await quickUpdatePriceAndProgramScales({
+    businessId: req.authUser!.businessId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    updates: parsed.data.updates,
+    scaleIds: parsed.data.scaleIds,
+  });
+  res.json(result);
+});
+
+app.post('/api/hardware/scales/:id/client-sync-report', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    transport: z.enum(['ethernet_tcp', 'usb_serial', 'rs232_serial', 'bluetooth_spp', 'bluetooth_ble']),
+    actionType: z.enum([
+      'sync_plu',
+      'push_price',
+      'sync_settings',
+      'sync_hotkeys',
+      'sync_all',
+      'clear_plu',
+      'sync_clock',
+      'test_label',
+      'zero',
+      'tare',
+    ]),
+    itemCount: z.number().int().min(0).max(5000).default(0),
+    bytesSent: z.number().int().min(0).max(10_000_000).default(0),
+    success: z.boolean(),
+    errorMessage: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz istemci aktarım raporu' });
+  }
+  recordClientScaleSyncResult({
+    businessId: req.authUser!.businessId,
+    scaleId: String(req.params.id),
+    ...parsed.data,
+  });
+  res.json({ ok: true });
+});
+
+app.get('/api/hardware/scales/logs', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const logs = getDb()
+    .prepare('SELECT * FROM scale_plu_sync_logs WHERE business_id = ? ORDER BY created_at DESC LIMIT 80')
+    .all(req.authUser!.businessId);
+  res.json(logs);
+});
+
+app.get('/api/system/privilege-helper', requireAuth, requireActiveLicense, (req, res) => {
+  const platform = typeof req.query.platform === 'string' ? req.query.platform : process.platform;
+  res.json(getPrivilegeElevationGuide(platform));
+});
+
 // ============================================================================
 // 8. TG SMART SCRAPER MANAGEMENT API (Authenticated + Tenant-Scoped)
 // ============================================================================
-app.get('/api/scraper/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/overview', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const bizId = req.authUser!.businessId;
-  const totalProducts = (db.prepare("SELECT COUNT(*) as c FROM products WHERE status = 'active' AND business_id = ?").get(bizId) as any).c;
-  const scrapedProducts = (db.prepare("SELECT COUNT(*) as c FROM products WHERE id LIKE 'p-scr-%' AND business_id = ?").get(bizId) as any).c;
+  const sectorFilter = getActiveSectorSqlFilter(bizId);
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+  const totalProducts = (
+    db
+      .prepare(`SELECT COUNT(*) as c FROM products WHERE status = 'active' AND business_id = ? AND ${sectorFilter.sqlClause}`)
+      .get(bizId, ...sectorFilter.params) as any
+  ).c;
+  const scrapedProducts = (
+    db
+      .prepare(`SELECT COUNT(*) as c FROM products WHERE id LIKE 'p-scr-%' AND business_id = ? AND ${sectorFilter.sqlClause}`)
+      .get(bizId, ...sectorFilter.params) as any
+  ).c;
   const totalSources = (db.prepare('SELECT COUNT(*) as c FROM product_sources WHERE business_id = ?').get(bizId) as any).c;
   const activeSources = (db.prepare('SELECT COUNT(*) as c FROM product_sources WHERE is_active = 1 AND business_id = ?').get(bizId) as any).c;
   const quarantinePending = (
@@ -2638,15 +3813,15 @@ app.get('/api/scraper/overview', requireAuth, (req: AuthenticatedRequest, res) =
     db.prepare(
       `SELECT COUNT(*) as c FROM product_images pi
        JOIN products p ON p.id = pi.product_id
-       WHERE p.business_id = ?`
-    ).get(bizId) as any
+       WHERE p.business_id = ? AND ${pSectorFilter.sqlClause}`
+    ).get(bizId, ...pSectorFilter.params) as any
   ).c;
   const totalPrices = (
     db.prepare(
       `SELECT COUNT(*) as c FROM supplier_prices sp
        JOIN products p ON p.id = sp.product_id
-       WHERE p.business_id = ?`
-    ).get(bizId) as any
+       WHERE p.business_id = ? AND ${pSectorFilter.sqlClause}`
+    ).get(bizId, ...pSectorFilter.params) as any
   ).c;
   const jobs = db.prepare('SELECT * FROM scraper_jobs WHERE business_id = ? ORDER BY created_at DESC LIMIT 8').all(bizId);
   const logs = db
@@ -2688,7 +3863,7 @@ app.get('/api/scraper/overview', requireAuth, (req: AuthenticatedRequest, res) =
   });
 });
 
-app.get('/api/scraper/sources', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/sources', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(
     getDb()
       .prepare('SELECT * FROM product_sources WHERE business_id = ? ORDER BY created_at ASC')
@@ -2696,7 +3871,7 @@ app.get('/api/scraper/sources', requireAuth, (req: AuthenticatedRequest, res) =>
   );
 });
 
-app.post('/api/scraper/sources', requireAuth, requirePermission((u) => u.permissions.canRunScraper), async (req: AuthenticatedRequest, res) => {
+app.post('/api/scraper/sources', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     name: z.string().min(2).max(120),
     baseUrl: z.string().url().max(400),
@@ -2711,6 +3886,7 @@ app.post('/api/scraper/sources', requireAuth, requirePermission((u) => u.permiss
       'feed_service',
     ]),
     adapterKind: z.enum(['rest_json', 'graphql', 'xml', 'csv', 'json_feed', 'schema_html']),
+    sourceDoor: z.enum(['chain_market', 'sector_catalog', 'sector_web']).default('sector_catalog'),
     rateLimitRpm: z.number().int().min(1).max(300).default(30),
     timeoutMs: z.number().int().min(1000).max(30000).default(8000),
     permissionStatus: z.enum(['permitted', 'partner_feed', 'pending_review', 'blocked']).default('permitted'),
@@ -2726,9 +3902,9 @@ app.post('/api/scraper/sources', requireAuth, requirePermission((u) => u.permiss
   getDb()
     .prepare(
       `INSERT INTO product_sources (
-        id, business_id, sector_key, name, base_url, source_type, adapter_kind, rate_limit_rpm, timeout_ms,
+        id, business_id, sector_key, name, base_url, source_type, adapter_kind, source_door, rate_limit_rpm, timeout_ms,
         retry_limit, permission_status, is_active, robots_respected, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, 1, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, 1, 1, ?, ?)`
     )
     .run(
       id,
@@ -2738,6 +3914,7 @@ app.post('/api/scraper/sources', requireAuth, requirePermission((u) => u.permiss
       parsed.data.baseUrl,
       parsed.data.sourceType,
       parsed.data.adapterKind,
+      parsed.data.sourceDoor,
       parsed.data.rateLimitRpm,
       parsed.data.timeoutMs,
       parsed.data.permissionStatus,
@@ -2748,7 +3925,7 @@ app.post('/api/scraper/sources', requireAuth, requirePermission((u) => u.permiss
   res.status(201).json({ ok: true, id });
 });
 
-app.patch('/api/scraper/sources/:id/toggle', requireAuth, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
+app.patch('/api/scraper/sources/:id/toggle', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const row = db
     .prepare('SELECT id, is_active FROM product_sources WHERE id = ? AND business_id = ?')
@@ -2759,7 +3936,7 @@ app.patch('/api/scraper/sources/:id/toggle', requireAuth, requirePermission((u) 
   res.json({ ok: true, isActive: Boolean(next) });
 });
 
-app.post('/api/scraper/scan', requireAuth, requirePermission((u) => u.permissions.canRunScraper), async (req: AuthenticatedRequest, res) => {
+app.post('/api/scraper/scan', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     sourceId: z.string().optional(),
     triggerType: z.enum(['manual', 'scheduled', 'price_sync']).default('manual'),
@@ -2784,7 +3961,7 @@ app.post('/api/scraper/scan', requireAuth, requirePermission((u) => u.permission
   res.json({ ok: true, jobIds: result.jobIds });
 });
 
-app.get('/api/scraper/jobs', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/jobs', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const jobs = getDb()
     .prepare(
       `SELECT j.*, s.name as source_name, s.adapter_kind
@@ -2797,7 +3974,7 @@ app.get('/api/scraper/jobs', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json(jobs);
 });
 
-app.post('/api/scraper/jobs/:id/:action', requireAuth, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
+app.post('/api/scraper/jobs/:id/:action', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
   const { id, action } = req.params;
   const ownedJob = getDb()
     .prepare('SELECT id, source_id FROM scraper_jobs WHERE id = ? AND business_id = ?')
@@ -2821,7 +3998,7 @@ app.post('/api/scraper/jobs/:id/:action', requireAuth, requirePermission((u) => 
   return res.status(400).json({ error: 'Geçersiz işlem' });
 });
 
-app.post('/api/scraper/recognize-test', requireAuth, async (req, res) => {
+app.post('/api/scraper/recognize-test', requireAuth, requireActiveLicense, async (req, res) => {
   const schema = z.object({
     title: z.string().min(2).max(200),
     brand: z.string().max(80).optional(),
@@ -2849,49 +4026,72 @@ app.post('/api/scraper/recognize-test', requireAuth, async (req, res) => {
   res.json(decision);
 });
 
-app.get('/api/scraper/barcodes', requireAuth, (req: AuthenticatedRequest, res) => {
-  const rows = getDb()
+app.get('/api/scraper/barcodes', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const bizId = req.authUser!.businessId;
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+  const rows = db
     .prepare(
       `SELECT pb.*, p.name as product_name, p.category_name, p.price
        FROM product_barcodes pb
        JOIN products p ON p.id = pb.product_id
-       WHERE p.business_id = ?
+       WHERE p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}
        ORDER BY pb.created_at DESC LIMIT 200`
     )
-    .all(req.authUser!.businessId);
+    .all(bizId, ...pSectorFilter.params);
   res.json(rows);
 });
 
-app.post('/api/scraper/barcodes/validate', (req, res) => {
+app.post('/api/scraper/barcodes/validate', requireAuth, requireActiveLicense, (req, res) => {
   const schema = z.object({ barcode: z.string().max(40) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Barkod gerekli' });
   res.json(validateAndNormalizeBarcode(parsed.data.barcode));
 });
 
-app.get('/api/scraper/categories', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/categories', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
   const bizId = req.authUser!.businessId;
-  const rows = getDb()
+  const cSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(c.sector_key), ''), 'market')",
+    db
+  );
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+  const rows = db
     .prepare(
-      `SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_name = c.pos_category_key AND p.business_id = ?) as product_count
+      `SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_name = c.pos_category_key AND p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}) as product_count
        FROM product_categories c
-       WHERE c.business_id = ?
+       WHERE c.business_id = ? AND ${cSectorFilter.sqlClause}
        ORDER BY c.name ASC`
     )
-    .all(bizId, bizId);
+    .all(bizId, ...pSectorFilter.params, bizId, ...cSectorFilter.params);
   res.json(rows);
 });
 
-app.post('/api/scraper/categories/resolve', (req, res) => {
+app.post('/api/scraper/categories/resolve', requireAuth, requireActiveLicense, (req, res) => {
   const schema = z.object({ title: z.string().min(1).max(200), categoryHint: z.string().max(80).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Ürün başlığı gerekli' });
   res.json(resolveCategoryForProduct(parsed.data));
 });
 
-app.get('/api/scraper/prices', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/prices', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const bizId = req.authUser!.businessId;
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
   const prices = db
     .prepare(
       `SELECT sp.*, p.name as product_name, p.barcode, p.price as current_pos_price,
@@ -2899,56 +4099,71 @@ app.get('/api/scraper/prices', requireAuth, (req: AuthenticatedRequest, res) => 
        FROM supplier_prices sp
        JOIN products p ON p.id = sp.product_id
        LEFT JOIN product_sources ps ON ps.id = sp.source_id
-       WHERE p.business_id = ?
+       WHERE p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}
        ORDER BY sp.last_checked_at DESC LIMIT 150`
     )
-    .all(bizId);
+    .all(bizId, ...pSectorFilter.params);
 
   const history = db
     .prepare(
       `SELECT ph.*, p.name as product_name
        FROM price_history ph
        JOIN products p ON p.id = ph.product_id
-       WHERE p.business_id = ?
+       WHERE p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}
        ORDER BY ph.recorded_at DESC LIMIT 80`
     )
-    .all(bizId);
+    .all(bizId, ...pSectorFilter.params);
 
   res.json({ prices, history });
 });
 
-app.get('/api/scraper/images', requireAuth, (req: AuthenticatedRequest, res) => {
-  const images = getDb()
+app.get('/api/scraper/images', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const bizId = req.authUser!.businessId;
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+  const images = db
     .prepare(
       `SELECT pi.*, p.name as product_name, p.barcode
        FROM product_images pi
        JOIN products p ON p.id = pi.product_id
-       WHERE p.business_id = ?
+       WHERE p.business_id = ? AND p.status = 'active' AND ${pSectorFilter.sqlClause}
        ORDER BY pi.is_primary DESC, pi.created_at DESC LIMIT 200`
     )
-    .all(req.authUser!.businessId);
+    .all(bizId, ...pSectorFilter.params);
   res.json(images);
 });
 
-app.get('/api/scraper/imports', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/imports', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
   const bizId = req.authUser!.businessId;
-  const rows = getDb()
+  const pSectorFilter = getActiveSectorSqlFilter(
+    bizId,
+    "COALESCE(NULLIF(TRIM(p.sector_key), ''), 'market')",
+    db
+  );
+  const rows = db
     .prepare(
       `SELECT pm.*, ps.name as source_name, p.name as pos_product_name, p.price as pos_price, p.category_name
        FROM product_matches pm
        LEFT JOIN product_sources ps ON ps.id = pm.source_id
        LEFT JOIN scraper_jobs j ON j.id = pm.job_id
        LEFT JOIN products p ON p.id = pm.matched_product_id
-       WHERE ps.business_id = ? OR j.business_id = ? OR p.business_id = ?
+       WHERE (ps.business_id = ? OR j.business_id = ? OR p.business_id = ?)
+         AND (p.id IS NULL OR ${pSectorFilter.sqlClause})
        ORDER BY pm.created_at DESC LIMIT 150`
     )
-    .all(bizId, bizId, bizId);
+    .all(bizId, bizId, bizId, ...pSectorFilter.params);
   res.json(rows);
 });
 
-app.get('/api/scraper/quarantine', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/quarantine', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
   const bizId = req.authUser!.businessId;
-  const rows = getDb()
+  const rows = db
     .prepare(
       `SELECT pq.*, ps.name as source_name, sp.name as suggested_product_name
        FROM product_quarantine pq
@@ -2962,7 +4177,7 @@ app.get('/api/scraper/quarantine', requireAuth, (req: AuthenticatedRequest, res)
   res.json(rows);
 });
 
-app.post('/api/scraper/quarantine/:id/:decision', requireAuth, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
+app.post('/api/scraper/quarantine/:id/:decision', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
   const { id, decision } = req.params;
   const db = getDb();
   const bizId = req.authUser!.businessId;
@@ -3021,7 +4236,7 @@ app.post('/api/scraper/quarantine/:id/:decision', requireAuth, requirePermission
   return res.status(400).json({ error: 'Geçersiz karantina kararı' });
 });
 
-app.get('/api/scraper/logs', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/logs', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const bizId = req.authUser!.businessId;
   const logs = getDb()
     .prepare(
@@ -3036,7 +4251,7 @@ app.get('/api/scraper/logs', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json(logs);
 });
 
-app.get('/api/scraper/performance', requireAuth, (req: AuthenticatedRequest, res) => {
+app.get('/api/scraper/performance', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const bizId = req.authUser!.businessId;
   const sourceStats = db
@@ -3062,7 +4277,7 @@ app.get('/api/scraper/performance', requireAuth, (req: AuthenticatedRequest, res
   });
 });
 
-app.post('/api/scraper/backup', requireAuth, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
+app.post('/api/scraper/backup', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canManageBackups), (req: AuthenticatedRequest, res) => {
   try {
     const backup = createDatabaseBackup('scraper', req.authUser!.businessId);
     res.json({ ok: true, backup });
@@ -3071,11 +4286,11 @@ app.post('/api/scraper/backup', requireAuth, requirePermission((u) => u.permissi
   }
 });
 
-app.get('/api/scraper/settings', requireAuth, (_req, res) => {
+app.get('/api/scraper/settings', requireAuth, requireActiveLicense, (_req, res) => {
   res.json(scraperJobQueue.getAutomationSettings());
 });
 
-app.put('/api/scraper/settings', requireAuth, requirePermission((u) => u.permissions.canRunScraper), (req, res) => {
+app.put('/api/scraper/settings', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), (req, res) => {
   const schema = z.object({
     autoImportMinConfidence: z.number().min(80).max(100),
     extraCheckMinConfidence: z.number().min(60).max(97),
@@ -3103,9 +4318,843 @@ app.put('/api/scraper/settings', requireAuth, requirePermission((u) => u.permiss
 });
 
 // ============================================================================
+// 8.5 VOICE AI CHECKOUT & TWO-DOOR SCRAPER BLUEPRINT
+// ============================================================================
+app.post('/api/ai/voice-checkout', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    command: z.string().min(1).max(600),
+    sectorKey: z.string().max(60).optional(),
+    useAiFallback: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Sesli komut metni gerekli' });
+
+  const result = await parseVoiceCheckoutCommand({
+    command: parsed.data.command,
+    businessId: req.authUser!.businessId,
+    sectorKey: parsed.data.sectorKey,
+    useAiFallback: parsed.data.useAiFallback ?? true,
+  });
+  res.json(result);
+});
+
+app.get('/api/scraper/sectors-blueprint', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const prof = getBusinessProfile(req.authUser!.businessId);
+  const approval = (prof.setupAnswers as any)?.scraperBlueprintApproval || null;
+  res.json({
+    door1Chains: DOOR1_SUPERMARKET_CHAINS,
+    door2Sectors: getSectorScrapeSummaryForUi(),
+    coverage: getRawSpokenMappingCoverage(),
+    approval,
+  });
+});
+
+app.post('/api/scraper/sectors-blueprint/approve', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    approved: z.boolean().default(true),
+    ambiguousResolutions: z.record(z.string().max(40), z.string().max(120)).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz onay verisi' });
+  const current = getBusinessProfile(req.authUser!.businessId);
+  const approval = {
+    approved: parsed.data.approved,
+    approvedAt: Date.now(),
+    approvedBy: req.authUser!.username,
+    ambiguousResolutions: parsed.data.ambiguousResolutions || {},
+  };
+  updateBusinessProfile(
+    req.authUser!.businessId,
+    {
+      setupAnswers: {
+        ...(current.setupAnswers || {}),
+        scraperBlueprintApproval: approval,
+      },
+    },
+    { userId: req.authUser!.id, username: req.authUser!.username }
+  );
+  res.json({ ok: true, approval });
+});
+
+// ============================================================================
+// 8.6 DIGITAL QR RECEIPTS, EXPENSES, ACCOUNTING, PO, PRICING, ORDERS, WHATSAPP
+// ============================================================================
+app.post('/api/receipts/:saleId/share', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const created = createOrGetDigitalReceipt(req.params.saleId, req.authUser!.businessId);
+  if (!created) return res.status(404).json({ error: 'Satış fişi bulunamadı' });
+  res.json({ ok: true, token: created.token, createdAt: created.createdAt });
+});
+
+app.get('/api/receipts/public/:token', (req, res) => {
+  const token = String(req.params.token || '').trim();
+  if (!token || token.length < 12) return res.status(400).json({ error: 'Geçersiz fiş bağlantısı' });
+  const receipt = getPublicDigitalReceiptByToken(token);
+  if (!receipt) return res.status(404).json({ error: 'Dijital fiş bulunamadı veya süresi doldu' });
+  res.json(receipt);
+});
+
+app.get('/api/expenses', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(listExpenses(req.authUser!.businessId));
+});
+
+app.post('/api/expenses', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    category: z.string().min(1).max(80).default('Genel Gider'),
+    title: z.string().min(2).max(160),
+    amount: z.number().finite().positive(),
+    vatRate: z.number().int().min(0).max(20).optional(),
+    paymentMethod: z.enum(['cash', 'bank', 'card']).optional(),
+    supplierName: z.string().max(120).optional(),
+    invoiceNo: z.string().max(80).optional(),
+    expenseDate: z.string().max(24).optional(),
+    notes: z.string().max(400).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz gider kaydı' });
+  const created = createExpense(req.authUser!.businessId, req.authUser!.id, parsed.data);
+  res.status(201).json(created);
+});
+
+app.delete('/api/expenses/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const deleted = deleteExpense(req.authUser!.businessId, req.params.id);
+  res.json({ ok: true, deleted });
+});
+
+app.get('/api/reports/accounting-export', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const format = req.query.format === 'xml' ? 'xml' : 'csv';
+  const exported = buildAccountingExport(req.authUser!.businessId, format);
+  res.setHeader('Content-Type', exported.mimeType);
+  res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+  res.send(exported.body);
+});
+
+app.get('/api/reports/cashier-performance', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(getCashierPerformanceStats(req.authUser!.businessId));
+});
+
+app.get('/api/reports/remote-summary', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const bizId = req.authUser!.businessId;
+  const salesRow = db
+    .prepare("SELECT COUNT(*) as count, COALESCE(SUM(grand_total),0) as total FROM sales WHERE business_id = ? AND status = 'completed'")
+    .get(bizId) as any;
+  const expRow = db
+    .prepare('SELECT COALESCE(SUM(amount),0) as total FROM expenses WHERE business_id = ?')
+    .get(bizId) as any;
+  const sectorFilter = getActiveSectorSqlFilter(bizId);
+  const lowStockCount = (
+    db
+      .prepare(
+        `SELECT COUNT(*) as c FROM products WHERE business_id = ? AND status = 'active' AND stock <= min_stock_alert AND ${sectorFilter.sqlClause}`
+      )
+      .get(bizId, ...sectorFilter.params) as any
+  ).c;
+  const anomalyCount = (
+    db.prepare("SELECT COUNT(*) as c FROM anomaly_events WHERE business_id = ? AND status = 'open'").get(bizId) as any
+  ).c;
+
+  res.json({
+    businessId: bizId,
+    generatedAt: Date.now(),
+    totalCompletedSales: Number(salesRow?.count || 0),
+    totalRevenue: Number((salesRow?.total || 0).toFixed(2)),
+    totalExpenses: Number((expRow?.total || 0).toFixed(2)),
+    netOperatingCashflow: Number(((salesRow?.total || 0) - (expRow?.total || 0)).toFixed(2)),
+    lowStockProductsCount: Number(lowStockCount || 0),
+    openAnomaliesCount: Number(anomalyCount || 0),
+  });
+});
+
+app.get('/api/inventory/po-suggestions', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(getAutoPoSuggestions(req.authUser!.businessId));
+});
+
+app.get('/api/pricing/suggestions', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(getSmartPriceSuggestions(req.authUser!.businessId));
+});
+
+app.get('/api/security/anomalies', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(listAnomalyEvents(req.authUser!.businessId));
+});
+
+app.post('/api/security/anomalies', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    eventType: z.string().min(2).max(60),
+    severity: z.enum(['warning', 'critical']).default('warning'),
+    amount: z.number().finite().default(0),
+    referenceId: z.string().max(80).optional(),
+    frameSnapshotRef: z.string().max(250000).nullable().optional(),
+    details: z.record(z.string(), z.unknown()).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz anomali kaydı' });
+  const created = createManualAnomalyEvent({
+    businessId: req.authUser!.businessId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    eventType: parsed.data.eventType,
+    severity: parsed.data.severity,
+    amount: parsed.data.amount,
+    referenceId: parsed.data.referenceId,
+    frameSnapshotRef: parsed.data.frameSnapshotRef ?? null,
+    details: parsed.data.details,
+  });
+  res.status(201).json(created);
+});
+
+app.patch('/api/security/anomalies/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    status: z.enum(['open', 'resolved', 'dismissed']).optional(),
+    frameSnapshotRef: z.string().max(250000).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme' });
+  const updated = updateAnomalyEvent({
+    businessId: req.authUser!.businessId,
+    anomalyId: req.params.id,
+    status: parsed.data.status,
+    frameSnapshotRef: parsed.data.frameSnapshotRef,
+  });
+  if (!updated) return res.status(404).json({ error: 'Anomali kaydı bulunamadı' });
+  res.json(updated);
+});
+
+app.get('/api/support/remote-session', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const now = Date.now();
+  const active = getDb()
+    .prepare(
+      `SELECT * FROM remote_support_sessions
+       WHERE business_id = ? AND status = 'active' AND expires_at > ?
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(req.authUser!.businessId, now);
+  res.json(active || null);
+});
+
+app.get('/api/support/remote-status', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  res.json({
+    controlServerUrl: getControlServerUrlSetting(db),
+    latestNotice: getLatestSupportNotice(req.authUser!.businessId, db),
+  });
+});
+
+app.put('/api/support/control-server', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({ controlServerUrl: z.string().max(300) });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kontrol sunucusu adresi' });
+  try {
+    const saved = setControlServerUrlSetting(parsed.data.controlServerUrl);
+    res.json({ ok: true, controlServerUrl: saved });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Kontrol sunucusu kaydedilemedi' });
+  }
+});
+
+app.post('/api/support/remote-session', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    scope: z.enum(['read_diagnostics', 'full_assisted']).default('read_diagnostics'),
+    durationMinutes: z.number().int().min(10).max(240).default(60),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz destek oturum isteği' });
+  const db = getDb();
+  const now = Date.now();
+  const bizId = req.authUser!.businessId;
+  db.prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE business_id = ? AND status = 'active'")
+    .run(now, bizId);
+  const id = `sup-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const sessionCode = `TG-SUP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const expiresAt = now + parsed.data.durationMinutes * 60_000;
+  db.prepare(
+    `INSERT INTO remote_support_sessions (id, business_id, session_code, scope, granted_by, status, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
+  ).run(id, bizId, sessionCode, parsed.data.scope, req.authUser!.username, expiresAt, now);
+  writeAuditLog({
+    businessId: bizId,
+    userId: req.authUser!.id,
+    username: req.authUser!.username,
+    action: 'REMOTE_SUPPORT_GRANTED',
+    entityType: 'support',
+    entityId: id,
+    details: { sessionCode, scope: parsed.data.scope, expiresAt },
+  });
+  runCustomerSupportOutboundSyncOnce(db).catch(() => {});
+  res.status(201).json(db.prepare('SELECT * FROM remote_support_sessions WHERE id = ?').get(id));
+});
+
+app.delete('/api/support/remote-session/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const now = Date.now();
+  const db = getDb();
+  const existing = db
+    .prepare('SELECT session_code FROM remote_support_sessions WHERE id = ? AND business_id = ?')
+    .get(req.params.id, req.authUser!.businessId) as { session_code: string } | undefined;
+  const r = db
+    .prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE id = ? AND business_id = ?")
+    .run(now, req.params.id, req.authUser!.businessId);
+  if (existing?.session_code) {
+    revokeRemoteAgentNode(existing.session_code, db);
+    const controlUrl = getControlServerUrlSetting(db);
+    if (controlUrl) {
+      fetch(`${controlUrl}/api/remote-agent/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionCode: existing.session_code }),
+      }).catch(() => {});
+    }
+  }
+  res.json({ ok: true, revoked: r.changes > 0 });
+});
+
+app.get('/api/orders', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const rows = getDb()
+    .prepare('SELECT * FROM online_orders WHERE business_id = ? ORDER BY created_at DESC LIMIT 100')
+    .all(req.authUser!.businessId);
+  res.json(rows);
+});
+
+app.post('/api/orders/ingest/:platform', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const platformParam = String(req.params.platform || '').toLowerCase();
+  if (!['yemeksepeti', 'trendyol', 'getir', 'web'].includes(platformParam)) {
+    return res.status(400).json({ error: 'Desteklenmeyen sipariş platformu' });
+  }
+  const schema = z.object({
+    externalOrderId: z.string().min(2).max(120),
+    customerName: z.string().max(120).optional(),
+    customerPhone: z.string().max(40).optional(),
+    customerAddress: z.string().max(240).optional(),
+    items: z.array(z.object({
+      barcode: z.string().max(60).optional(),
+      productId: z.string().max(80).optional(),
+      name: z.string().min(1).max(200),
+      quantity: z.number().finite().positive(),
+      unitPrice: z.number().finite().nonnegative(),
+    })).min(1),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz online sipariş verisi' });
+
+  const out = ingestOnlineOrder({
+    businessId: req.authUser!.businessId,
+    platform: platformParam as any,
+    ...parsed.data,
+  });
+  res.status(out.deduplicated ? 200 : 201).json(out);
+});
+
+app.patch('/api/customers/:id/whatsapp-optin', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({ optIn: z.boolean() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz opt-in değeri' });
+  const updated = setCustomerWhatsappOptIn(req.authUser!.businessId, req.params.id, parsed.data.optIn);
+  if (!updated) return res.status(404).json({ error: 'Müşteri bulunamadı' });
+  res.json({ ok: true, optIn: parsed.data.optIn });
+});
+
+app.post('/api/notifications/whatsapp-send', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    customerId: z.string().min(1).max(80),
+    templateType: z.enum(['receipt', 'order_update', 'campaign']).default('receipt'),
+    messageBody: z.string().min(2).max(1000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz WhatsApp bildirim yükü' });
+  const result = queueOptInWhatsappMessage({
+    businessId: req.authUser!.businessId,
+    ...parsed.data,
+  });
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error });
+  }
+  res.status(201).json(result);
+});
+
+app.get('/api/notifications/whatsapp-outbox', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  res.json(listWhatsappOutbox(req.authUser!.businessId));
+});
+
+// ============================================================================
+// 8.7 ISOLATED STANDALONE WEB ADMIN LICENSE CONSOLE & CROSS-PLATFORM VALIDATOR
+// ============================================================================
+function requireAdminConsoleAuth(req: Request, res: Response, next: NextFunction) {
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Yönetici konsolu oturumu gerekli.' });
+  }
+  const payload = verifyAdminConsoleToken(auth.slice(7).trim());
+  if (!payload) {
+    return res.status(401).json({ error: 'Yönetici konsolu oturumu geçersiz veya süresi dolmuş.' });
+  }
+  if (payload.adminId !== 'env-admin') {
+    const row = getDb()
+      .prepare('SELECT session_version FROM admin_panel_credentials WHERE id = ?')
+      .get(payload.adminId) as { session_version: number } | undefined;
+    if (!row || Number(row.session_version || 1) !== Number(payload.sessionVersion || 1)) {
+      return res.status(401).json({ error: 'Yönetici parolası güncellendiği için oturum sonlandırıldı. Lütfen tekrar giriş yapın.' });
+    }
+  }
+  (req as any).adminConsoleUser = payload;
+  next();
+}
+
+app.get('/api/admin-panel/status', (_req, res) => {
+  res.json(getAdminConsoleStatus());
+});
+
+app.post('/api/admin-panel/bootstrap', (req, res) => {
+  const schema = z.object({
+    username: z.string().min(3).max(60),
+    passcode: z.string().min(8).max(120),
+    enableTotp: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Kullanıcı adı (en az 3) ve parola (en az 8 karakter) gereklidir.' });
+  const result = bootstrapAdminConsole(parsed.data);
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.status(201).json(result);
+});
+
+app.post('/api/admin-panel/login', (req, res) => {
+  const schema = z.object({
+    username: z.string().min(2).max(60),
+    passcode: z.string().min(1).max(120),
+    totpCode: z.string().max(12).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz giriş formu' });
+  const result = loginAdminConsole(parsed.data);
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error, requiresTotp: result.requiresTotp });
+  }
+  res.json(result);
+});
+
+app.post('/api/admin-panel/mfa/setup', requireAdminConsoleAuth, (req, res) => {
+  const user = (req as any).adminConsoleUser;
+  const mfa = setupAdminConsoleTotp(user.adminId);
+  if (!mfa) return res.status(400).json({ error: 'Ortam değişkeni tabanlı oturumda DB 2FA desteklenmez' });
+  res.json(mfa);
+});
+
+app.post('/api/admin-panel/mfa/verify', requireAdminConsoleAuth, (req, res) => {
+  const user = (req as any).adminConsoleUser;
+  const code = String(req.body?.totpCode || '');
+  const ok = enableAdminConsoleTotp(user.adminId, code);
+  if (!ok) return res.status(400).json({ error: 'Doğrulama kodu geçersiz' });
+  res.json({ ok: true });
+});
+
+app.post('/api/admin-panel/change-password', requireAdminConsoleAuth, (req, res) => {
+  const schema = z.object({
+    currentPasscode: z.string().min(1).max(120),
+    newPasscode: z.string().min(8).max(120),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Yeni parola en az 8 karakter olmalıdır.' });
+  }
+  const user = (req as any).adminConsoleUser;
+  const out = changeAdminConsolePassword({
+    adminId: user.adminId,
+    username: user.username,
+    currentPasscode: parsed.data.currentPasscode,
+    newPasscode: parsed.data.newPasscode,
+  });
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.json(out);
+});
+
+app.get('/api/admin-panel/licenses', requireAdminConsoleAuth, (req, res) => {
+  const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  const plan = typeof req.query.plan === 'string' ? req.query.plan : undefined;
+  res.json(listAdminLicenses({ search, status, plan }));
+});
+
+app.post('/api/admin-panel/licenses/generate', requireAdminConsoleAuth, (req, res) => {
+  const schema = z.object({
+    count: z.number().int().min(1).max(50).default(1),
+    plan: z.enum(['PRO_SINGLE', 'PRO_MULTI', 'ENTERPRISE_22']).default('ENTERPRISE_22'),
+    customerName: z.string().max(120).optional(),
+    notes: z.string().max(300).optional(),
+    maxActivations: z.number().int().min(1).max(100).default(1),
+    expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz lisans üretim parametreleri' });
+  const generated = generateOfficialLicenses(parsed.data);
+  res.status(201).json({ ok: true, licenses: generated });
+});
+
+app.post('/api/admin-panel/pos-test-session', requireAdminConsoleAuth, (req, res) => {
+  const db = getDb();
+  seedLicenseCatalogIntoDb(db);
+  const now = Date.now();
+
+  let targetUser = db
+    .prepare(
+      `SELECT u.id, u.username, u.business_id, u.license_id
+       FROM users u
+       JOIN licenses l ON l.id = u.license_id
+       WHERE u.business_id = 'biz-default'
+         AND u.is_active = 1
+         AND l.status = 'active'
+         AND (l.expires_at IS NULL OR l.expires_at > ?)
+       ORDER BY CASE WHEN u.role = 'admin' THEN 0 ELSE 1 END, u.created_at ASC
+       LIMIT 1`
+    )
+    .get(now) as { id: string; username: string; business_id: string; license_id: string } | undefined;
+
+  let rawTestKey: string | null = null;
+
+  if (!targetUser) {
+    const generated = generateOfficialLicenses(
+      {
+        count: 1,
+        plan: 'ENTERPRISE_22',
+        customerName: 'Admin Canlı POS Test Oturumu',
+        notes: 'Admin konsolu 1-tık canlı POS test lisansı',
+        maxActivations: 5,
+        expiresInDays: 30,
+      },
+      db
+    )[0];
+    rawTestKey = generated.rawKey;
+
+    const existingTestUser = db
+      .prepare("SELECT id, username FROM users WHERE business_id = 'biz-default' AND is_active = 1 ORDER BY created_at ASC LIMIT 1")
+      .get() as { id: string; username: string } | undefined;
+
+    const userId = existingTestUser?.id || `usr-admin-test-${now}-${crypto.randomBytes(2).toString('hex')}`;
+    const uname = existingTestUser?.username || 'tgpos_admin';
+
+    runInTransaction(() => {
+      if (!existingTestUser) {
+        const { hash, salt } = hashPassword(crypto.randomBytes(18).toString('hex'));
+        db.prepare(
+          `INSERT INTO users (
+            id, business_id, branch_id, username, full_name, role,
+            password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+          ) VALUES (?, 'biz-default', 'br-main', ?, 'TG POS Yönetici (Test)', 'admin', ?, ?, ?, 1, 1, ?, ?)`
+        ).run(userId, uname, hash, salt, generated.id, now, now);
+      } else {
+        db.prepare('UPDATE users SET license_id = ?, updated_at = ? WHERE id = ?').run(generated.id, now, userId);
+      }
+
+      activateLicenseForUser(
+        {
+          licenseId: generated.id,
+          userId,
+          username: uname,
+          businessId: 'biz-default',
+        },
+        db
+      );
+    });
+
+    targetUser = {
+      id: userId,
+      username: uname,
+      business_id: 'biz-default',
+      license_id: generated.id,
+    };
+  }
+
+  const authUser = loadAuthUserById(targetUser.id);
+  if (!authUser) {
+    return res.status(500).json({ error: 'Test POS kullanıcı oturumu yüklenemedi.' });
+  }
+
+  const token = signSessionToken({
+    userId: authUser.id,
+    businessId: authUser.businessId,
+    tenantId: authUser.businessId,
+    licenseId: targetUser.license_id,
+    role: authUser.role,
+    sessionVersion: authUser.sessionVersion,
+    exp: now + 1000 * 60 * 60 * 24 * 7,
+  });
+
+  writeAuditLog({
+    businessId: authUser.businessId,
+    userId: authUser.id,
+    username: authUser.username,
+    action: 'ADMIN_CONSOLE_TEST_POS_SESSION',
+    entityType: 'license',
+    entityId: targetUser.license_id,
+    details: { issuedByAdmin: true },
+    ipAddress: req.ip,
+  });
+
+  return res.json({
+    ok: true,
+    token,
+    user: authUser,
+    tenantId: authUser.businessId,
+    rawLicenseKey: rawTestKey,
+    license: getLicenseOverview(
+      { userId: authUser.id, businessId: authUser.businessId, licenseId: targetUser.license_id },
+      db
+    ),
+  });
+});
+
+app.post('/api/admin-panel/pos-test-register', requireAdminConsoleAuth, (req, res) => {
+  const schema = z.object({
+    username: z
+      .string()
+      .min(3, 'Kullanıcı adı en az 3 karakter olmalıdır.')
+      .max(40)
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Kullanıcı adı yalnızca harf, rakam ve . _ - içerebilir.'),
+    fullName: z.string().min(2).max(80).optional(),
+    password: z.string().min(6, 'Şifre güvenlik gereği en az 6 karakter olmalıdır.').max(120),
+    licenseKey: z.string().optional(),
+    businessName: z.string().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Geçersiz kayıt verisi.' });
+  }
+
+  const db = getDb();
+  seedLicenseCatalogIntoDb(db);
+  const uname = parsed.data.username.trim().toLowerCase();
+  const now = Date.now();
+
+  let licenseRecord = parsed.data.licenseKey ? findLicenseByRawKey(parsed.data.licenseKey, db) : null;
+  if (!licenseRecord || licenseRecord.status === 'revoked' || licenseRecord.status === 'suspended') {
+    const generated = generateOfficialLicenses(
+      {
+        count: 1,
+        plan: 'ENTERPRISE_22',
+        customerName: parsed.data.businessName?.trim() || 'Admin POS Test Oturumu',
+        notes: 'Admin konsolu POS test kaydı ile otomatik tanımlandı',
+        maxActivations: 5,
+        expiresInDays: 30,
+      },
+      db
+    )[0];
+    licenseRecord = findLicenseById(generated.id, db);
+  }
+
+  if (!licenseRecord) {
+    return res.status(500).json({ error: 'Test lisansı hazırlanamadı.' });
+  }
+
+  const { hash, salt } = hashPassword(parsed.data.password);
+  const existingUser = db.prepare('SELECT id FROM users WHERE username = ?').get(uname) as { id: string } | undefined;
+  const userId = existingUser?.id || `usr-lic-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const fullName = parsed.data.fullName?.trim() || parsed.data.businessName?.trim() || uname;
+
+  runInTransaction(() => {
+    if (existingUser) {
+      db.prepare(
+        `UPDATE users
+         SET full_name = ?, password_hash = ?, password_salt = ?, license_id = ?, is_active = 1, updated_at = ?
+         WHERE id = ?`
+      ).run(fullName, hash, salt, licenseRecord!.id, now, userId);
+    } else {
+      db.prepare(
+        `INSERT INTO users (
+          id, business_id, branch_id, username, full_name, role,
+          password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+        ) VALUES (?, 'biz-default', 'br-main', ?, ?, 'admin', ?, ?, ?, 1, 1, ?, ?)`
+      ).run(userId, uname, fullName, hash, salt, licenseRecord!.id, now, now);
+    }
+
+    activateLicenseForUser(
+      {
+        licenseId: licenseRecord!.id,
+        userId,
+        username: uname,
+        businessId: 'biz-default',
+      },
+      db
+    );
+
+    if (parsed.data.businessName?.trim()) {
+      db.prepare('UPDATE businesses SET name = ?, updated_at = ? WHERE id = ?').run(
+        parsed.data.businessName.trim(),
+        now,
+        'biz-default'
+      );
+    }
+  });
+
+  const authUser = loadAuthUserById(userId)!;
+  const token = signSessionToken({
+    userId: authUser.id,
+    businessId: authUser.businessId,
+    tenantId: authUser.businessId,
+    licenseId: licenseRecord.id,
+    role: authUser.role,
+    sessionVersion: authUser.sessionVersion,
+    exp: now + 1000 * 60 * 60 * 24 * 7,
+  });
+
+  return res.status(201).json({
+    ok: true,
+    token,
+    user: authUser,
+    tenantId: authUser.businessId,
+    license: getLicenseOverview({ userId: authUser.id, businessId: authUser.businessId, licenseId: licenseRecord.id }, db),
+  });
+});
+
+app.patch('/api/admin-panel/licenses/:id', requireAdminConsoleAuth, (req, res) => {
+  const schema = z.object({
+    status: z.enum(['available', 'active', 'suspended', 'revoked']).optional(),
+    plan: z.enum(['PRO_SINGLE', 'PRO_MULTI', 'ENTERPRISE_22']).optional(),
+    customerName: z.string().max(120).nullable().optional(),
+    notes: z.string().max(300).nullable().optional(),
+    maxActivations: z.number().int().min(1).max(100).optional(),
+    expiresAt: z.number().nullable().optional(),
+    suspendedReason: z.string().max(240).nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme verisi' });
+  const updated = updateAdminLicense(req.params.id, parsed.data);
+  if (!updated) return res.status(404).json({ error: 'Lisans bulunamadı' });
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin-panel/licenses/:id/bindings/:bindingId', requireAdminConsoleAuth, (req, res) => {
+  const ok = unbindLicenseDevice({ licenseId: req.params.id, bindingId: req.params.bindingId });
+  res.json({ ok });
+});
+
+app.post('/api/admin-panel/licenses/:id/reset-bindings', requireAdminConsoleAuth, (req, res) => {
+  const ok = unbindLicenseDevice({ licenseId: req.params.id });
+  res.json({ ok });
+});
+
+// Admin Console Remote Support & Customer Repair endpoints
+app.get('/api/admin-panel/remote-sessions', requireAdminConsoleAuth, (_req, res) => {
+  res.json(listActiveAdminRemoteSessions());
+});
+
+app.get('/api/admin-panel/remote-sessions/:sessionCode', requireAdminConsoleAuth, async (req, res) => {
+  const detail = await getAdminRemoteSessionDetail(req.params.sessionCode);
+  if (!detail) {
+    return res.status(404).json({ error: 'Aktif destek oturumu bulunamadı veya süresi dolmuş.' });
+  }
+  res.json(detail);
+});
+
+app.post('/api/admin-panel/remote-sessions/:sessionCode/command', requireAdminConsoleAuth, async (req, res) => {
+  const schema = z.object({
+    commandType: z.enum([
+      'run_db_integrity_check',
+      'create_safety_backup',
+      'reset_stuck_jobs_and_scales',
+      'clear_login_lockouts',
+      'update_feature_flags',
+      'check_software_update',
+      'send_support_notice',
+    ]),
+    payload: z.record(z.string(), z.any()).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz uzaktan onarım komutu' });
+
+  const adminUser = (req as any).adminConsoleUser?.username || 'admin';
+  const out = await dispatchAdminRemoteCommand({
+    sessionCode: req.params.sessionCode,
+    commandType: parsed.data.commandType,
+    payload: parsed.data.payload,
+    issuedBy: adminUser,
+  });
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.json(out);
+});
+
+app.post('/api/admin-panel/remote-sessions/:sessionCode/revoke', requireAdminConsoleAuth, (req, res) => {
+  revokeRemoteAgentNode(req.params.sessionCode);
+  res.json({ ok: true });
+});
+
+// Outbound Customer Terminal Remote Sync Endpoints (Cross-machine Windows/macOS/Linux)
+app.post('/api/remote-agent/sync', (req, res) => {
+  const schema = z.object({
+    sessionCode: z.string().min(6).max(40),
+    businessId: z.string().min(1).max(80),
+    licenseKeyHint: z.string().max(80).optional(),
+    customerName: z.string().max(120).optional(),
+    businessName: z.string().max(120).optional(),
+    machineFingerprint: z.string().max(128).optional(),
+    osPlatform: z.string().max(40).optional(),
+    osArch: z.string().max(32).optional(),
+    distroName: z.string().max(120).optional(),
+    appVersion: z.string().max(40).optional(),
+    runtimeStrategy: z.string().max(60).optional(),
+    scope: z.enum(['read_diagnostics', 'full_assisted']).default('read_diagnostics'),
+    expiresAt: z.number().finite().positive(),
+    diagnostics: z.record(z.string(), z.any()),
+    completedCommands: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(80),
+          status: z.enum(['completed', 'failed', 'rejected']),
+          result: z.any().optional(),
+          error: z.string().max(400).optional(),
+        })
+      )
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz uzak ajan paketi' });
+
+  const existing = getDb()
+    .prepare('SELECT status FROM remote_support_nodes WHERE session_code = ?')
+    .get(parsed.data.sessionCode.trim().toUpperCase()) as { status: string } | undefined;
+  if (existing?.status === 'revoked') {
+    return res.status(403).json({ revoked: true, error: 'Destek oturumu sonlandırılmış.' });
+  }
+
+  const out = upsertRemoteAgentNode(parsed.data);
+  res.json(out);
+});
+
+app.post('/api/remote-agent/revoke', (req, res) => {
+  const code = String(req.body?.sessionCode || '').trim();
+  if (!code) return res.status(400).json({ error: 'Destek kodu gerekli' });
+  revokeRemoteAgentNode(code);
+  res.json({ ok: true });
+});
+
+// Public cross-platform desktop/mobile license validator
+app.post('/api/licenses/validate', (req, res) => {
+  const schema = z.object({
+    licenseKey: z.string().min(10).max(80),
+    machineFingerprint: z.string().max(128).optional(),
+    deviceName: z.string().max(80).optional(),
+    osPlatform: z.string().max(32).optional(),
+    osArch: z.string().max(24).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ valid: false, error: 'Lisans anahtarı formatı geçersiz' });
+
+  const result = validateLicenseCrossPlatform(parsed.data);
+  if (!result.valid) {
+    return res.status(result.statusCode).json({ valid: false, error: result.error });
+  }
+  res.json(result);
+});
+
+// ============================================================================
 // 9. VITE DEV MIDDLEWARE / PRODUCTION STATIC MOUNT & SANITIZED ERROR HANDLER
 // ============================================================================
 async function startServer() {
+  if (process.env.TG_POS_DATA_DIR) {
+    const userAssetsDir = path.resolve(process.env.TG_POS_DATA_DIR, 'assets');
+    const uploadsDir = path.join(userAssetsDir, 'uploads');
+    const scrapedDir = path.join(userAssetsDir, 'scraped');
+    if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+    if (!fs.existsSync(scrapedDir)) fs.mkdirSync(scrapedDir, { recursive: true });
+    app.use('/assets/uploads', express.static(uploadsDir));
+    app.use('/assets/scraped', express.static(scrapedDir));
+  }
+
   if (NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -3114,8 +5163,17 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const appRoot = process.env.TG_POS_APP_ROOT ? path.resolve(process.env.TG_POS_APP_ROOT) : process.cwd();
+    const distDir = path.resolve(appRoot, 'dist');
+    const publicAssetsDir = path.resolve(appRoot, 'public', 'assets');
+    if (fs.existsSync(publicAssetsDir)) {
+      app.use('/assets', express.static(publicAssetsDir));
+    }
     if (fs.existsSync(distDir)) {
+      const distAssetsDir = path.join(distDir, 'assets');
+      if (fs.existsSync(distAssetsDir)) {
+        app.use('/r/assets', express.static(distAssetsDir));
+      }
       app.use(express.static(distDir));
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
@@ -3128,6 +5186,8 @@ async function startServer() {
     if (res.headersSent) return;
     res.status(500).json({ error: 'İşlem sırasında beklenmeyen bir sunucu hatası oluştu.' });
   });
+
+  startRemoteSupportAgentPoller();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`TG POS Ultra-Smart Platform running on http://0.0.0.0:${PORT} (${NODE_ENV})`);

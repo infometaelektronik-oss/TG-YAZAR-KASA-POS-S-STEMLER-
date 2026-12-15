@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ArrowLeft,
   CheckCircle2,
+  Layers,
 } from 'lucide-react';
 import { ScraperDataViews } from './ScraperDataViews';
 import { ScraperOpsViews } from './ScraperOpsViews';
@@ -37,7 +38,8 @@ export type ScraperSectionKey =
   | 'jobs'
   | 'logs'
   | 'performance'
-  | 'settings';
+  | 'settings'
+  | 'sectors_blueprint';
 
 const SCRAPER_SECTIONS: { key: ScraperSectionKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: '1. Genel Bakış', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -54,6 +56,7 @@ const SCRAPER_SECTIONS: { key: ScraperSectionKey; label: string; icon: React.Rea
   { key: 'logs', label: '12. Sistem Günlükleri', icon: <FileText className="w-4 h-4" /> },
   { key: 'performance', label: '13. Performans İzleme', icon: <Activity className="w-4 h-4" /> },
   { key: 'settings', label: '14. Otomasyon Ayarları', icon: <Sliders className="w-4 h-4" /> },
+  { key: 'sectors_blueprint', label: '15. İki Kapılı Mimari', icon: <Layers className="w-4 h-4" /> },
 ];
 
 interface SmartScraperWorkspaceProps {
@@ -203,7 +206,7 @@ export const SmartScraperWorkspace: React.FC<SmartScraperWorkspaceProps> = ({
   };
 
   const activeMeta = SCRAPER_SECTIONS.find((s) => s.key === activeSection);
-  const dataViewKeys = ['overview', 'sources', 'scan_center', 'ai_recognition', 'barcodes', 'categories', 'prices'];
+  const dataViewKeys = ['overview', 'sources', 'scan_center', 'ai_recognition', 'barcodes', 'categories', 'prices', 'sectors_blueprint'];
 
   return (
     <div

@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
-import { AuthUser } from '../../types/pos';
-import { loginWithCredentials, setAuthSession } from '../../services/apiClient';
-import { LogIn, AlertTriangle, X, ShieldCheck, Building2 } from 'lucide-react';
+import { AuthUser, LicenseStatusSummary } from '../../types/pos';
+import { loginWithLicense, setAuthSession } from '../../services/apiClient';
+import { LogIn, AlertTriangle, X, ShieldCheck, Building2, KeyRound } from 'lucide-react';
 
 interface LoginModalProps {
   isOpen: boolean;
   onClose?: () => void;
-  onAuthenticated: (user: AuthUser) => void;
+  onAuthenticated: (user: AuthUser, license?: LicenseStatusSummary) => void;
 }
 
-export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthenticated }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({
+  isOpen,
+  onClose,
+  onAuthenticated,
+}) => {
   const [tenantId, setTenantId] = useState('');
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [licenseKey, setLicenseKey] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [mfaStep, setMfaStep] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -28,11 +33,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
       const payload: {
         username: string;
         password: string;
+        licenseKey: string;
         tenantId?: string;
         totpCode?: string;
       } = {
         username: username.trim(),
         password,
+        licenseKey: licenseKey.trim().toUpperCase(),
       };
       if (tenantId.trim()) {
         payload.tenantId = tenantId.trim();
@@ -41,7 +48,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
         payload.totpCode = totpCode.trim();
       }
 
-      const res = await loginWithCredentials(payload);
+      const res = await loginWithLicense(payload);
 
       if (res.mfaRequired) {
         setMfaStep(true);
@@ -52,14 +59,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
       if (res.token && res.user) {
         setAuthSession(res.token, res.user);
         setPassword('');
+        setLicenseKey('');
         setTotpCode('');
         setMfaStep(false);
-        onAuthenticated(res.user);
+        onAuthenticated(res.user, res.license);
       } else {
         setErrorMsg('Beklenmeyen oturum yanıtı.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Giriş başarısız.');
+      setErrorMsg(err?.message || 'Giriş veya lisans doğrulaması başarısız.');
     } finally {
       setLoading(false);
     }
@@ -75,7 +83,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
               alt="TG POS"
               className="w-5 h-5 object-contain rounded-sm"
             />
-            <h2 className="text-sm font-black">TG POS Operatör Girişi</h2>
+            <h2 className="text-sm font-black">TG POS Lisanslı Operatör Girişi</h2>
           </div>
           {onClose && (
             <button
@@ -90,7 +98,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
 
         <form onSubmit={handleLogin} className="p-4 space-y-3 text-xs">
           <p className="text-slate-600 font-medium">
-            Satış, stok, ayarlar ve yedekleme işlemlerini yetkilendirmek için kullanıcı hesabınızla oturum açın.
+            Kullanıcı adı, şifre ve aktif lisans anahtarınızı doğrulayarak operatör oturumu açın.
           </p>
 
           {errorMsg && (
@@ -117,26 +125,42 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Kullanıcı Adı:</label>
+                <label className="block font-bold text-slate-700 mb-1">Kullanıcı Adı *:</label>
                 <input
                   type="text"
                   required
                   autoFocus
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Kullanıcı adı"
                   className="w-full py-2 px-2.5 rounded border border-slate-400 font-mono font-bold bg-white"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Şifre / PIN:</label>
+                <label className="block font-bold text-slate-700 mb-1">Şifre *:</label>
                 <input
                   type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••"
+                  placeholder="••••••"
                   className="w-full py-2 px-2.5 rounded border border-slate-400 font-mono font-bold bg-[#fffcd6]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-amber-900 mb-1 flex items-center gap-1">
+                  <KeyRound className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Lisans Anahtarı *:</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={licenseKey}
+                  onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
+                  placeholder="TGPOS-XXXX-XXXX-XXXX-XXXX"
+                  className="w-full py-2 px-2.5 rounded border-2 border-amber-500 font-mono font-black tracking-wide bg-amber-50 text-slate-900"
                 />
               </div>
             </>
@@ -183,7 +207,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onAuthe
             className="w-full py-2.5 rounded bg-gradient-to-b from-[#16a34a] to-[#052e16] hover:brightness-110 disabled:opacity-50 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow"
           >
             <LogIn className="w-4 h-4" />
-            <span>{loading ? 'Doğrulanıyor...' : mfaStep ? '2FA Kodunu Doğrula' : 'Oturum Aç'}</span>
+            <span>{loading ? 'Doğrulanıyor...' : mfaStep ? '2FA Kodunu Doğrula' : 'Lisansla Oturum Aç'}</span>
           </button>
         </form>
       </div>

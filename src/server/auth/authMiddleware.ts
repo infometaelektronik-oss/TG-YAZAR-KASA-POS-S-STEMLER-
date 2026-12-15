@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { getActiveTenantId, getDb, runWithTenantContext } from '../db/connection.ts';
 import { redactSensitiveData } from '../security/cryptoEngine.ts';
 import { resolveTenantInfo } from '../security/tenantManager.ts';
+import { getActiveLicenseForUserOrBusiness, LicenseRecord } from '../licensing/licenseService.ts';
 import type { AuthUser, UserRole } from '../../types/pos';
 
 // Ephemeral strong fallback in memory if SESSION_SECRET env var isn't set (never a hardcoded string literal)
@@ -31,6 +32,7 @@ export interface SessionTokenPayload {
   userId: string;
   businessId: string;
   tenantId?: string;
+  licenseId?: string;
   role: UserRole;
   jti?: string;
   sessionVersion?: number;
@@ -42,6 +44,7 @@ export function signSessionToken(payload: SessionTokenPayload): string {
     userId: payload.userId,
     businessId: payload.businessId,
     tenantId: payload.tenantId || payload.businessId || 'biz-default',
+    licenseId: payload.licenseId,
     role: payload.role,
     jti: payload.jti || crypto.randomBytes(12).toString('hex'),
     sessionVersion: payload.sessionVersion ?? 1,
@@ -100,7 +103,8 @@ export function loadAuthUserById(userId: string): (AuthUser & { sessionVersion: 
   const db = getDb();
   const u = db
     .prepare(
-      `SELECT u.id, u.business_id, u.branch_id, u.username, u.full_name, u.role, u.permissions_override_json,
+      `SELECT u.id, u.business_id, u.branch_id, u.username, u.full_name, u.role, u.license_id,
+              u.permissions_override_json,
               COALESCE(u.session_version, 1) as session_version,
               COALESCE(u.mfa_enabled, 0) as mfa_enabled,
               rp.permissions_json as role_permissions_json
@@ -127,6 +131,7 @@ export function loadAuthUserById(userId: string): (AuthUser & { sessionVersion: 
     id: u.id,
     businessId: u.business_id,
     branchId: u.branch_id || 'br-main',
+    licenseId: u.license_id || null,
     username: u.username,
     fullName: u.full_name,
     role: u.role as UserRole,
@@ -148,6 +153,7 @@ export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser & { sessionVersion?: number; mfaEnabled?: boolean };
   authTokenPayload?: SessionTokenPayload;
   activeTenantId?: string;
+  activeLicense?: LicenseRecord;
 }
 
 export function attachAuthUser(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -217,10 +223,46 @@ export function attachAuthUser(req: AuthenticatedRequest, res: Response, next: N
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.authUser) {
     return res.status(401).json({
-      error: 'Oturum doğrulanmadı. Devam etmek için giriş yapın.',
+      error: 'Oturum doğrulanmadı. Kullanıcı adı, şifre ve lisans anahtarınızla giriş yapın.',
       requiresSetup: !hasAnyAdminUser(),
+      licenseRequired: true,
     });
   }
+  return next();
+}
+
+export function requireActiveLicense(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser) {
+    return res.status(401).json({
+      error: 'Oturum doğrulanmadı. Lisanslı giriş gereklidir.',
+      licenseRequired: true,
+    });
+  }
+
+  const active = getActiveLicenseForUserOrBusiness({
+    userId: req.authUser.id,
+    businessId: req.authUser.businessId,
+    licenseId: req.authUser.licenseId || req.authTokenPayload?.licenseId || null,
+  });
+
+  if (!active || active.status !== 'active') {
+    writeAuditLog({
+      businessId: req.authUser.businessId,
+      userId: req.authUser.id,
+      username: req.authUser.username,
+      action: 'UNLICENSED_ACCESS_BLOCKED',
+      entityType: 'license',
+      severity: 'warning',
+      details: { path: req.path },
+      ipAddress: req.ip,
+    });
+    return res.status(403).json({
+      error: 'Aktif ve doğrulanmış TG POS yazılım lisansı bulunamadı. Sistemi kullanmak için geçerli lisans anahtarı ile kayıt veya giriş yapmalısınız.',
+      licenseRequired: true,
+    });
+  }
+
+  req.activeLicense = active;
   return next();
 }
 

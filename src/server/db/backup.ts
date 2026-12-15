@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from './sqliteAdapter.ts';
 import { closeDb, getActiveTenantId, getDb, getDbPath } from './connection.ts';
 import { decryptBufferForTenant, encryptBufferForTenant } from '../security/cryptoEngine.ts';
 import { getDataRootDir, getTenantKeySalt, isValidIsolatedTenantId } from '../security/tenantManager.ts';

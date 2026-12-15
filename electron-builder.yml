@@ -1,46 +1,68 @@
 appId: com.tgpos.yazarkasa
 productName: TG Yazar Kasa POS
-copyright: Copyright © 2026 TG POS
+copyright: Copyright © 2026 Meta Elektronik
 directories:
   output: release
-  buildResources: public/assets/aistudio
+  buildResources: build
 files:
   - dist/**/*
-  - public/**/*
-  - electron/**/*
-  - server.ts
-  - src/server/**/*
-  - src/shared/**/*
-  - src/services/scaleProtocolParser.ts
-  - src/types/**/*
+  - dist-server/server.cjs
+  - public/assets/**/*
+  - build/icon.png
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/kiosk-launcher.cjs
   - package.json
+asar: true
+npmRebuild: false
 asarUnpack:
   - "**/*.node"
-  - "server.ts"
-  - "src/server/**/*"
-  - "src/shared/**/*"
+  - "dist/**/*"
+  - "dist-server/**/*"
+  - "public/assets/**/*"
+  - "build/icon.png"
+afterPack: scripts/mac-adhoc-sign.cjs
 win:
+  icon: build/icon.png
   target:
     - target: nsis
       arch:
         - x64
-        - arm64
-  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+    - target: portable
+      arch:
+        - x64
 nsis:
+  artifactName: "TG-POS-${version}-win-${arch}-setup.${ext}"
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  perMachine: false
+portable:
+  artifactName: "TG-POS-${version}-win-${arch}-portable.${ext}"
 mac:
+  icon: build/icon.png
   category: public.app-category.business
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: electron/entitlements.mac.plist
+  entitlementsInherit: electron/entitlements.mac.plist
   target:
     - target: dmg
       arch:
-        - universal
-  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+        - arm64
+        - x64
+  artifactName: "TG-POS-${version}-mac-${arch}.${ext}"
 linux:
+  icon: build/icon.png
+  executableName: tg-yazarkasa-pos
+  maintainer: Meta Elektronik <info.metaelektronik@gmail.com>
   category: Office
   target:
-    - AppImage
-    - deb
-  icon: public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  artifactName: "TG-POS-${version}-linux-${arch}.${ext}"

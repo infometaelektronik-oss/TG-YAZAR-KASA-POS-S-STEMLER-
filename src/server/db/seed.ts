@@ -8,6 +8,7 @@ import {
   getCombinedCategoriesForSectors,
   getSectorDefinition,
 } from '../../shared/sectorRegistry.ts';
+import { seedLicenseCatalogIntoDb } from '../licensing/licenseService.ts';
 
 export function normalizeTurkishText(input: string): string {
   return input
@@ -341,29 +342,44 @@ export function seedInitialDatabase(options: SeedOptions = {}): void {
     }
 
     // 7. Seed modular permitted product sources scoped to this business
-    const srcCount = (db.prepare('SELECT COUNT(*) as cnt FROM product_sources').get() as { cnt: number }).cnt;
+    const insertSrc = db.prepare(`
+      INSERT OR IGNORE INTO product_sources (
+        id, business_id, sector_key, name, base_url, source_type, adapter_kind, source_door, rate_limit_rpm, timeout_ms,
+        retry_limit, permission_status, is_active, robots_respected, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, 1, 1, ?, ?)
+    `);
+    const srcCount = (
+      db.prepare('SELECT COUNT(*) as cnt FROM product_sources WHERE business_id = ?').get(businessId) as {
+        cnt: number;
+      }
+    ).cnt;
     if (srcCount === 0) {
-      const insertSrc = db.prepare(`
-        INSERT INTO product_sources (
-          id, business_id, sector_key, name, base_url, source_type, adapter_kind, rate_limit_rpm, timeout_ms,
-          retry_limit, permission_status, is_active, robots_respected, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, 1, 1, ?, ?)
-      `);
-      const defaultSources: [string, string, string, string, string, string, number, number, string][] = [
-        ['src-openfood-api', 'market', 'Open Food Facts Türkiye (Açık API)', 'https://world.openfoodfacts.org/api/v2/search?countries_tags_en=turkey&page_size=24', 'feed_service', 'rest_json', 20, 9000, 'permitted'],
-        ['src-toptan-xml', 'market', 'Anadolu Toptan Gıda XML Beslemesi', 'https://feeds.local-catalog/anadolu-toptan.xml', 'wholesaler', 'xml', 60, 5000, 'partner_feed'],
-        ['src-market-csv', 'market', 'Bölgesel Market Tedarik CSV Akışı', 'https://feeds.local-catalog/bolgesel-market.csv', 'local_market', 'csv', 60, 5000, 'partner_feed'],
-        ['src-ureti-json', 'market', 'Üretici & Distribütör JSON Katalogu', 'https://feeds.local-catalog/distributor-katalog.json', 'manufacturer', 'json_feed', 45, 5000, 'partner_feed'],
-        ['src-ecomm-schema', 'market', 'İzinli Süpermarket Web Vitrin (Schema.org)', 'https://feeds.local-catalog/supermarket-schema.html', 'supermarket_web', 'schema_html', 25, 6000, 'permitted'],
-        ['src-gql-hal', 'market', 'Hal & Manav Toptan GraphQL Servisi', 'https://feeds.local-catalog/manav-graphql', 'wholesaler', 'graphql', 30, 5000, 'partner_feed'],
-        ['src-parfum-json', 'perfumery', 'Parfüm & Kozmetik Distribütör JSON Katalogu', 'https://feeds.local-catalog/perfumery-katalog.json', 'manufacturer', 'json_feed', 40, 5000, 'partner_feed'],
-        ['src-elektronik-json', 'electronics', 'Elektronik & Teknoloji Yetkili Katalog', 'https://feeds.local-catalog/electronics-katalog.json', 'manufacturer', 'json_feed', 40, 5000, 'partner_feed'],
-        ['src-tekstil-csv', 'clothing', 'Giyim & Tekstil Sezon Beslemesi (CSV)', 'https://feeds.local-catalog/clothing-sezon.csv', 'wholesaler', 'csv', 40, 5000, 'partner_feed'],
-        ['src-pet-json', 'pet_shop', 'Pet Shop & Hırdavat Tedarik JSON', 'https://feeds.local-catalog/multisector-pet-diy.json', 'wholesaler', 'json_feed', 40, 5000, 'partner_feed'],
+      const defaultSources: [string, string, string, string, string, string, string, number, number, string][] = [
+        ['src-openfood-api', 'market', 'Open Food Facts Türkiye (Açık API)', 'https://world.openfoodfacts.org/api/v2/search?countries_tags_en=turkey&page_size=24', 'feed_service', 'rest_json', 'sector_catalog', 20, 9000, 'permitted'],
+        ['src-toptan-xml', 'market', 'Anadolu Toptan Gıda XML Beslemesi', 'https://feeds.local-catalog/anadolu-toptan.xml', 'wholesaler', 'xml', 'sector_catalog', 60, 5000, 'partner_feed'],
+        ['src-market-csv', 'market', 'Bölgesel Market Tedarik CSV Akışı', 'https://feeds.local-catalog/bolgesel-market.csv', 'local_market', 'csv', 'sector_catalog', 60, 5000, 'partner_feed'],
+        ['src-ureti-json', 'market', 'Üretici & Distribütör JSON Katalogu', 'https://feeds.local-catalog/distributor-katalog.json', 'manufacturer', 'json_feed', 'sector_catalog', 45, 5000, 'partner_feed'],
+        ['src-ecomm-schema', 'market', 'İzinli Süpermarket Web Vitrin (Schema.org)', 'https://feeds.local-catalog/supermarket-schema.html', 'supermarket_web', 'schema_html', 'sector_catalog', 25, 6000, 'permitted'],
+        ['src-gql-hal', 'market', 'Hal & Manav Toptan GraphQL Servisi', 'https://feeds.local-catalog/manav-graphql', 'wholesaler', 'graphql', 'sector_catalog', 30, 5000, 'partner_feed'],
+        ['src-parfum-json', 'perfumery', 'Parfüm & Kozmetik Distribütör JSON Katalogu', 'https://feeds.local-catalog/perfumery-katalog.json', 'manufacturer', 'json_feed', 'sector_catalog', 40, 5000, 'partner_feed'],
+        ['src-elektronik-json', 'electronics', 'Elektronik & Teknoloji Yetkili Katalog', 'https://feeds.local-catalog/electronics-katalog.json', 'manufacturer', 'json_feed', 'sector_catalog', 40, 5000, 'partner_feed'],
+        ['src-tekstil-csv', 'clothing', 'Giyim & Tekstil Sezon Beslemesi (CSV)', 'https://feeds.local-catalog/clothing-sezon.csv', 'wholesaler', 'csv', 'sector_catalog', 40, 5000, 'partner_feed'],
+        ['src-pet-json', 'pet_shop', 'Pet Shop & Hırdavat Tedarik JSON', 'https://feeds.local-catalog/multisector-pet-diy.json', 'wholesaler', 'json_feed', 'sector_catalog', 40, 5000, 'partner_feed'],
       ];
       for (const s of defaultSources) {
-        insertSrc.run(s[0], businessId, s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], now, now);
+        insertSrc.run(s[0], businessId, s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], now, now);
       }
+    }
+
+    // Door 1 Dedicated Turkish Chain Market Adapters (idempotent for both new & existing DBs)
+    const door1Chains: [string, string, string, string][] = [
+      ['src-chain-bim', 'BİM Aktüel & Mağaza Kataloğu (Kapı 1)', 'https://feeds.local-catalog/chains/bim.json', 'json_feed'],
+      ['src-chain-sok', 'ŞOK Marketler Adaptörü (Kapı 1)', 'https://feeds.local-catalog/chains/sok.json', 'json_feed'],
+      ['src-chain-file', 'File Market Adaptörü (Kapı 1)', 'https://feeds.local-catalog/chains/file.json', 'json_feed'],
+      ['src-chain-a101', 'A101 Kapıda & Ekstra Adaptörü (Kapı 1)', 'https://feeds.local-catalog/chains/a101.json', 'json_feed'],
+    ];
+    for (const c of door1Chains) {
+      insertSrc.run(c[0], businessId, 'market', c[1], c[2], 'market_chain', c[3], 'chain_market', 30, 6000, 'partner_feed', now, now);
     }
 
     // 8. Seed automation & hardware defaults
@@ -409,5 +425,12 @@ export function seedInitialDatabase(options: SeedOptions = {}): void {
         now
       );
     }
+
+    // 9. Seed official license key hash catalog & enforce login+license lock policy
+    seedLicenseCatalogIntoDb(db);
+    db.prepare(
+      `INSERT OR IGNORE INTO automation_settings (key, value_json, updated_at)
+       VALUES ('local_security', ?, ?)`
+    ).run(JSON.stringify({ requireLoginOnStartup: true }), now);
   });
 }

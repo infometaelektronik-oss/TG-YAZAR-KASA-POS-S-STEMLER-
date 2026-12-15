@@ -100,7 +100,9 @@ export async function planAiHardwareSetup(input: {
             : m.category === 'printer'
             ? '192.168.1.100'
             : m.category === 'scale'
-            ? 'COM1'
+            ? m.defaultProtocol === 'ethernet_tcp'
+              ? '192.168.1.50'
+              : 'COM1'
             : m.category === 'kds'
             ? '192.168.1.160'
             : 'HID-USB';
@@ -208,7 +210,9 @@ Görev:
                 : m.category === 'printer'
                 ? '192.168.1.100'
                 : m.category === 'scale'
-                ? 'COM1'
+                ? m.defaultProtocol === 'ethernet_tcp'
+                  ? '192.168.1.50'
+                  : 'COM1'
                 : m.category === 'kds'
                 ? '192.168.1.160'
                 : 'HID-USB';

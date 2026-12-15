@@ -2,8 +2,9 @@ import React, { useEffect } from 'react';
 import {
   ArrowRight,
   Cpu,
+  KeyRound,
   Layers,
-  LogIn,
+  LogOut,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -12,23 +13,28 @@ import {
 import { audioService } from '../../services/audioService';
 import { restartPosApplication } from '../../services/appRecoveryService';
 import { assistantEventBus } from '../../services/assistantEventBus';
+import { LicenseStatusSummary } from '../../types/pos';
 
 interface WelcomeScreenProps {
+  embedded?: boolean;
   onStartSetup: () => void;
-  onOpenLogin: () => void;
   onReplaySplash: () => void;
   hasExistingSetup: boolean;
-  requiresAdminSetup: boolean;
+  licenseStatus?: LicenseStatusSummary | null;
+  username?: string;
   onEnterPos?: () => void;
+  onLogout?: () => void;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
+  embedded = false,
   onStartSetup,
-  onOpenLogin,
   onReplaySplash,
   hasExistingSetup,
-  requiresAdminSetup,
+  licenseStatus,
+  username,
   onEnterPos,
+  onLogout,
 }) => {
   useEffect(() => {
     assistantEventBus.emitEvent({ type: 'welcome' });
@@ -37,7 +43,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div
       data-testid="tg-welcome-screen"
-      className="h-screen w-screen bg-[#020714] text-slate-100 flex items-center justify-center p-4 sm:p-6 lg:pr-[240px] overflow-y-auto select-none"
+      className={`${
+        embedded ? 'h-full w-full' : 'h-screen w-screen'
+      } bg-[#020714] text-slate-100 flex items-center justify-center p-4 sm:p-6 lg:pr-[240px] overflow-y-auto select-none`}
     >
       <div className="w-full max-w-4xl bg-[#0b1325] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Brand Panel */}
@@ -48,7 +56,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               alt="TG Yazar Kasa POS İkonu"
               className="w-10 h-10 object-contain rounded"
               loading="eager"
-              decoding="sync"
+              decoding="async"
             />
             <div>
               <div className="text-[11px] font-mono uppercase tracking-[0.2em] text-sky-400">
@@ -66,11 +74,24 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               alt="TG Yazar Kasa POS Logosu"
               className="w-44 h-44 object-contain"
               loading="eager"
-              decoding="sync"
+              decoding="async"
             />
           </div>
 
           <div className="space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-300">
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="text-slate-400">Lisans Durumu</span>
+              <span className="text-emerald-400 font-bold flex items-center gap-1">
+                <KeyRound className="w-3 h-3" />
+                <span>{licenseStatus?.keyHint || 'Aktif'}</span>
+              </span>
+            </div>
+            {username && (
+              <div className="flex items-center justify-between font-mono text-[11px]">
+                <span className="text-slate-400">Yetkili Kullanıcı</span>
+                <span className="text-sky-300 font-bold">{username}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between font-mono text-[11px]">
               <span className="text-slate-400">Çekirdek Veritabanı</span>
               <span className="text-emerald-400 font-bold">İzole SQLite WAL</span>
@@ -79,10 +100,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               <span className="text-slate-400">Sektör Desteği</span>
               <span className="text-sky-300 font-bold">22 Modüler Sektör</span>
             </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-slate-400">Güvenlik Standardı</span>
-              <span className="text-emerald-400 font-bold">AES-256-GCM • PCI-DSS</span>
-            </div>
           </div>
         </div>
 
@@ -90,8 +107,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <p className="text-xs font-mono uppercase tracking-[0.18em] text-sky-400 font-bold">
-                İşletme Kurulum &amp; Terminal Başlangıç Penceresi
+              <p className="text-xs font-mono uppercase tracking-[0.18em] text-emerald-400 font-bold">
+                Lisans Doğrulandı · İşletme Kurulum Penceresi
               </p>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                 Mağazanızı Dakikalar İçinde Hazırlayın
@@ -103,7 +120,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </p>
             </div>
 
-            {/* 4 Core Pillar Grid (1px borders, clean SaaS hierarchy) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
               <div className="p-3 rounded-md bg-slate-900/80 border border-slate-800 space-y-1">
                 <div className="flex items-center gap-2 text-xs font-bold text-white">
@@ -111,7 +127,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   <span>22 Sektöre Tam Uyum</span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-snug">
-                  Marketten parfümeriye, elektroniğe ve şarküteriye özel soru &amp; menü akışı.
+                  Marketten parfümeriye, elektroniğe ve otomotiv yedek parçaya özel ekran yerleşimi.
                 </p>
               </div>
 
@@ -131,23 +147,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   <span>TG Smart Scraper</span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-snug">
-                  Otomatik barkod doğrulama, fiyat istihbaratı ve şeffaf ürün katalog aktarımı.
+                  Otomatik barkod doğrulama, fiyat istihbaratı ve yerel ürün katalog aktarımı.
                 </p>
               </div>
 
               <div className="p-3 rounded-md bg-slate-900/80 border border-slate-800 space-y-1">
                 <div className="flex items-center gap-2 text-xs font-bold text-white">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>Kurumsal Güvenlik</span>
+                  <span>Lisans &amp; Güvenlik Koruması</span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-snug">
-                  TOTP 2FA, RBAC rol yetkileri, değiştirilemez SHA-256 denetim günlüğü.
+                  TOTP 2FA, yerel SQLite veritabanı ve değiştirilemez SHA-256 denetim günlüğü.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Primary Actions */}
           <div className="space-y-2.5 pt-2 border-t border-slate-800">
             <button
               type="button"
@@ -158,12 +173,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               }}
               className="w-full py-3.5 px-5 rounded-md bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-extrabold text-sm flex items-center justify-center gap-2 border border-emerald-400/40 shadow-lg cursor-pointer transition-colors"
             >
-              <span>{hasExistingSetup && !requiresAdminSetup ? 'Yeniden Kurulum Yap / Sektör Seç' : 'Kuruluma Başla'}</span>
+              <span>{hasExistingSetup ? 'Yeniden Kurulum Yap / Sektör Seç' : 'Sektör Kurulumuna Başla'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {hasExistingSetup && !requiresAdminSetup && onEnterPos ? (
+              {hasExistingSetup && onEnterPos ? (
                 <button
                   type="button"
                   data-testid="welcome-continue-pos-btn"
@@ -177,18 +192,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  data-testid="welcome-login-btn"
-                  onClick={() => {
-                    audioService.clickKey();
-                    onOpenLogin();
-                  }}
-                  className="py-2.5 px-3 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-600 cursor-pointer transition-colors"
-                >
-                  <LogIn className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Mevcut Mağaza Girişi</span>
-                </button>
+                onLogout && (
+                  <button
+                    type="button"
+                    data-testid="welcome-logout-btn"
+                    onClick={() => {
+                      audioService.clickKey();
+                      onLogout();
+                    }}
+                    className="py-2.5 px-3 rounded-md bg-slate-800 hover:bg-rose-950/70 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-600 cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Güvenli Çıkış</span>
+                  </button>
+                )
               )}
 
               <button

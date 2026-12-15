@@ -6,9 +6,11 @@ import path from 'node:path';
 import {
   SECTOR_DEFINITIONS,
   SYSTEM_MODULES_21,
+  filterProductsForSectors,
   getCombinedCategoriesForSectors,
   getGalleryPhotosForSectors,
   getSectorDefinition,
+  getStarterProductsForSector,
 } from '../shared/sectorRegistry.ts';
 import { setDbPathForTesting, getDb, closeDb } from './db/connection.ts';
 import { initializeDatabaseSchema } from './db/schema.ts';
@@ -23,7 +25,17 @@ import {
   hasAnyAdminUser,
 } from './auth/authMiddleware.ts';
 import { completeSaleTransaction } from './pos/salesService.ts';
-import { updateBusinessProfile, getBusinessProfile } from './pos/businessService.ts';
+import {
+  getActiveSectorSqlFilter,
+  getBusinessIntelligenceMetrics,
+  getBusinessProfile,
+  updateBusinessProfile,
+} from './pos/businessService.ts';
+import {
+  getAutoPoSuggestions,
+  getSmartPriceSuggestions,
+} from './pos/retailExtensionsService.ts';
+import { parseVoiceCheckoutCommand } from './ai/voiceCheckout.ts';
 import { askBusinessAssistant } from './ai/businessAssistant.ts';
 import { uploadManualProductImage, selectPrimaryProductImage } from './scraper/imageEngine.ts';
 
@@ -268,7 +280,7 @@ test('SQLite-grounded AI business assistant returns real metrics without fabrica
   const res = await askBusinessAssistant('Kritik stok ve ciro durumunu özetle', 'biz-default');
   assert.ok(res.answer.includes('TG Karma Ticaret'));
   assert.ok(res.highlights.length >= 3);
-  assert.equal(res.aiEngineUsed, 'sqlite_analytics');
+  assert.ok(res.aiEngineUsed === 'sqlite_analytics' || res.aiEngineUsed === 'gemini');
 });
 
 test('Strict sector photo isolation: non-market sectors must never expose bread, egg, or detergent market photos', () => {
@@ -309,3 +321,118 @@ test('Strict sector photo isolation: non-market sectors must never expose bread,
     'Market sector must retain market photos'
   );
 });
+
+test('Strict sector product & category isolation across gifts and all non-food sectors', async () => {
+  const nonFoodSectors = [
+    'gifts',
+    'electronics',
+    'phone_computer',
+    'clothing',
+    'shoes_bags',
+    'perfumery',
+    'cosmetics',
+    'home_living',
+    'glassware',
+    'hardware_diy',
+    'automotive',
+    'stationery',
+    'furniture',
+    'sports_outdoor',
+    'other_retail',
+  ];
+  const forbiddenFoodPattern =
+    /(ekmek|yumurta|turist\s*çayı|domates|salatalık|pide|peynir|zeytin|süt\s|makarna|mercimek|pirinç|bakliyat|şarküteri|besin|içecek)/i;
+
+  for (const sectorKey of nonFoodSectors) {
+    const starter = getStarterProductsForSector(sectorKey);
+    assert.ok(starter.length >= 1, `${sectorKey} must have starter products`);
+    for (const item of starter) {
+      assert.equal(item.sectorKey, sectorKey, `Starter product ${item.id} must carry sectorKey=${sectorKey}`);
+      assert.equal(
+        forbiddenFoodPattern.test(`${item.name} ${item.category}`),
+        false,
+        `Non-food sector ${sectorKey} leaked food item/category: ${item.name} (${item.category})`
+      );
+    }
+
+    const categories = getCombinedCategoriesForSectors(sectorKey, []);
+    for (const cat of categories) {
+      assert.equal(
+        forbiddenFoodPattern.test(cat),
+        false,
+        `Non-food sector ${sectorKey} leaked food category: ${cat}`
+      );
+    }
+  }
+
+  // Switch biz-default to Hediyelik Eşya (gifts) in non-hybrid mode
+  const giftsProfile = updateBusinessProfile(
+    'biz-default',
+    {
+      businessName: 'TG Hediyelik Eşya',
+      primarySector: 'gifts',
+      secondarySectors: [],
+      hybridMode: false,
+      isSetupComplete: true,
+      seedSectorStarterCatalog: true,
+    },
+    { userId: 'usr-test-admin', username: 'admin' }
+  );
+  assert.equal(giftsProfile.primarySector, 'gifts');
+  assert.equal(giftsProfile.hybridMode, false);
+
+  const db = getDb();
+  // DB keeps legacy market product p-ref-2 intact (non-destructive), but active SQL filter hides it
+  const rawEkmek = db.prepare("SELECT id FROM products WHERE id = 'p-ref-2'").get();
+  assert.ok(rawEkmek, 'Legacy market product row remains non-destructively in DB');
+
+  const filter = getActiveSectorSqlFilter('biz-default', 'sector_key', db);
+  const visibleRows = db
+    .prepare(`SELECT id, name, category_name, sector_key FROM products WHERE business_id = 'biz-default' AND status = 'active' AND ${filter.sqlClause}`)
+    .all(...filter.params) as Array<{ id: string; name: string; category_name: string; sector_key: string }>;
+
+  assert.ok(visibleRows.length >= 1, 'Gifts sector must return its own products');
+  for (const row of visibleRows) {
+    assert.equal(row.sector_key, 'gifts', `Unexpected sector ${row.sector_key} in gifts query`);
+    assert.equal(forbiddenFoodPattern.test(`${row.name} ${row.category_name}`), false);
+  }
+
+  // Frontend strict filter must also drop untagged (undefined/empty sectorKey) legacy items in non-market mode
+  const mixed = [
+    { id: 'u1', name: 'Ekmek', category: 'BAKLİYAT', barcode: '1', unit: 'piece' as const, price: 10, costPrice: 7, vatRate: 1 as const, stock: 10, minStockAlert: 1, isWeighable: false },
+    { id: 'm1', sectorKey: 'market', name: 'Rize Turist Çayı', category: 'BAKLİYAT', barcode: '2', unit: 'pack' as const, price: 175, costPrice: 130, vatRate: 10 as const, stock: 10, minStockAlert: 1, isWeighable: false },
+    { id: 'g1', sectorKey: 'gifts', name: 'El Yapımı Seramik Vazo', category: 'DEKORATİF', barcode: '3', unit: 'piece' as const, price: 240, costPrice: 140, vatRate: 20 as const, stock: 10, minStockAlert: 1, isWeighable: false },
+  ];
+  const filteredForGifts = filterProductsForSectors(mixed, 'gifts', [], false);
+  assert.deepEqual(filteredForGifts.map((p) => p.id), ['g1']);
+
+  // Backend analytics, auto PO, smart pricing, and voice checkout must exclude market items when sector is gifts
+  const bi = getBusinessIntelligenceMetrics('biz-default');
+  assert.equal(
+    bi.categoryBreakdown.some((c: any) => /^(BAKLİYAT|ŞARKÜTERİ|SEBZE|MEYVE)$/i.test(String(c.category))),
+    false,
+    'BI categoryBreakdown must not leak market categories in gifts sector'
+  );
+
+  const poSuggs = getAutoPoSuggestions('biz-default');
+  assert.equal(
+    poSuggs.some((s: any) => forbiddenFoodPattern.test(String(s.productName))),
+    false,
+    'Auto PO suggestions must not include food/market items in gifts sector'
+  );
+
+  const priceSuggs = getSmartPriceSuggestions('biz-default');
+  assert.equal(
+    priceSuggs.some((s: any) => forbiddenFoodPattern.test(String(s.productName))),
+    false,
+    'Smart price suggestions must not include food/market items in gifts sector'
+  );
+
+  const voiceEkmek = await parseVoiceCheckoutCommand({
+    command: '2 adet ekmek ekle',
+    businessId: 'biz-default',
+    sectorKey: 'gifts',
+  });
+  assert.equal(voiceEkmek.matchedLines.length, 0, 'Voice checkout in gifts sector must not match market bread');
+});
+

@@ -34,12 +34,15 @@ export interface ScrapedRawProduct {
   attributes?: Record<string, string>;
   competitorPrice?: number | null;
   webPrice?: number | null;
+  listPrice?: number | null;
+  unitMeasurePrice?: number | null;
   supplierCostPrice?: number | null;
   recommendedPrice?: number | null;
   discountedPrice?: number | null;
   campaignPrice?: number | null;
   vatRate?: number | null;
   currency?: string;
+  sourceName?: string;
   inStock?: boolean;
   stockLabel?: string;
   imageUrl?: string | null;

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from '../db/sqliteAdapter.ts';
 import { closeDb, getDb, getDbPath, runWithTenantContext } from '../db/connection.ts';
 import { initializeDatabaseSchema } from '../db/schema.ts';
 import { seedInitialDatabase } from '../db/seed.ts';
@@ -160,6 +160,13 @@ export interface ProvisionTenantInput {
   adminFullName: string;
   passwordHash: string;
   passwordSalt: string;
+  officialLicense?: {
+    id: string;
+    keyHash: string;
+    keyHint: string;
+    plan: 'ENTERPRISE_22' | 'PRO' | 'STANDARD' | 'PRO_SINGLE' | 'PRO_MULTI';
+    machineFingerprint: string;
+  };
 }
 
 export function provisionIsolatedTenant(input: ProvisionTenantInput): {
@@ -172,8 +179,8 @@ export function provisionIsolatedTenant(input: ProvisionTenantInput): {
   const tenantId = `ten_${crypto.randomBytes(8).toString('hex')}`;
   const dbFilename = `${tenantId}.db`;
   const keySalt = crypto.randomBytes(16).toString('hex');
-  const licenseKey = `TG-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-  const licenseKeyHash = crypto.createHash('sha256').update(licenseKey).digest('hex');
+  const licenseKey = input.officialLicense?.keyHint || `TG-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const licenseKeyHash = input.officialLicense?.keyHash || crypto.createHash('sha256').update(licenseKey).digest('hex');
 
   const tenantsDir = getTenantsDbDir();
   if (!fs.existsSync(tenantsDir)) {
@@ -218,11 +225,12 @@ export function provisionIsolatedTenant(input: ProvisionTenantInput): {
       });
 
       const db = getDb();
+      const licId = input.officialLicense?.id || `lic-ten-${now}`;
       db.prepare(
         `INSERT INTO users (
           id, business_id, branch_id, username, full_name, role,
-          password_hash, password_salt, is_active, session_version, created_at, updated_at
-        ) VALUES (?, ?, 'br-main', ?, ?, 'admin', ?, ?, 1, 1, ?, ?)`
+          password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+        ) VALUES (?, ?, 'br-main', ?, ?, 'admin', ?, ?, ?, 1, 1, ?, ?)`
       ).run(
         userId,
         tenantId,
@@ -230,6 +238,27 @@ export function provisionIsolatedTenant(input: ProvisionTenantInput): {
         input.adminFullName.trim(),
         input.passwordHash,
         input.passwordSalt,
+        licId,
+        now,
+        now
+      );
+
+      db.prepare(
+        `INSERT OR REPLACE INTO licenses (
+          id, key_hash, key_hint, plan, status, bound_user_id, bound_username, bound_business_id,
+          machine_fingerprint, max_activations, activation_count, activated_at, last_verified_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`
+      ).run(
+        licId,
+        licenseKeyHash,
+        input.officialLicense?.keyHint || 'TGPOS-****-TENANT',
+        input.officialLicense?.plan || 'ENTERPRISE_22',
+        userId,
+        input.adminUsername.trim().toLowerCase(),
+        tenantId,
+        input.officialLicense?.machineFingerprint || 'isolated-tenant',
+        now,
+        now,
         now,
         now
       );

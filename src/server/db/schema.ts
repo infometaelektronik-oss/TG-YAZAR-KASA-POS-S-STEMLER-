@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { getDb, getDbPath, runInTransaction } from './connection.ts';
 import { createDatabaseBackup } from './backup.ts';
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 9;
 
 function ensureColumn(table: string, column: string, definition: string): void {
   const db = getDb();
@@ -704,6 +704,230 @@ export function initializeDatabaseSchema(): void {
         signature_valid INTEGER NOT NULL DEFAULT 1,
         received_at INTEGER NOT NULL
       );
+
+      -- 15. Local Software Licensing & User Binding Registry
+      CREATE TABLE IF NOT EXISTS licenses (
+        id TEXT PRIMARY KEY,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_hint TEXT NOT NULL,
+        plan TEXT NOT NULL DEFAULT 'ENTERPRISE_22',
+        status TEXT NOT NULL DEFAULT 'available',
+        bound_user_id TEXT,
+        bound_username TEXT,
+        bound_business_id TEXT,
+        machine_fingerprint TEXT,
+        max_activations INTEGER NOT NULL DEFAULT 1,
+        activation_count INTEGER NOT NULL DEFAULT 0,
+        activated_at INTEGER,
+        expires_at INTEGER,
+        last_verified_at INTEGER,
+        notes TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_licenses_status ON licenses(status);
+      CREATE INDEX IF NOT EXISTS idx_licenses_bound_user ON licenses(bound_user_id, bound_business_id);
+
+      -- 16. Expenses, Digital QR Receipts, Online Orders, Anomalies, Scale PLU Sync & Admin Console
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        branch_id TEXT NOT NULL DEFAULT 'br-main',
+        category TEXT NOT NULL DEFAULT 'Genel Gider',
+        title TEXT NOT NULL,
+        amount REAL NOT NULL,
+        vat_rate INTEGER NOT NULL DEFAULT 20,
+        payment_method TEXT NOT NULL DEFAULT 'cash',
+        supplier_name TEXT,
+        invoice_no TEXT,
+        expense_date TEXT NOT NULL,
+        notes TEXT,
+        created_by TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_expenses_business_date ON expenses(business_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS digital_receipts (
+        token TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        sale_id TEXT NOT NULL,
+        receipt_no TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_digital_receipts_sale ON digital_receipts(sale_id);
+
+      CREATE TABLE IF NOT EXISTS online_orders (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        platform TEXT NOT NULL,
+        external_order_id TEXT NOT NULL,
+        customer_name TEXT,
+        customer_phone TEXT,
+        customer_address TEXT,
+        items_json TEXT NOT NULL,
+        grand_total REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'received',
+        deducted_stock INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(business_id, platform, external_order_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_online_orders_business ON online_orders(business_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS anomaly_events (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        user_id TEXT,
+        username TEXT,
+        event_type TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'warning',
+        amount REAL NOT NULL DEFAULT 0,
+        reference_id TEXT,
+        frame_snapshot_ref TEXT,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_anomaly_events_business ON anomaly_events(business_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS scale_plu_profiles (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        name TEXT NOT NULL,
+        brand TEXT NOT NULL,
+        model TEXT NOT NULL,
+        connection_type TEXT NOT NULL DEFAULT 'ethernet_tcp',
+        ip_address TEXT NOT NULL DEFAULT '192.168.1.50',
+        tcp_port INTEGER NOT NULL DEFAULT 4001,
+        serial_port TEXT,
+        baud_rate INTEGER NOT NULL DEFAULT 9600,
+        bluetooth_address TEXT,
+        protocol TEXT NOT NULL DEFAULT 'ACLAS',
+        settings_json TEXT NOT NULL DEFAULT '{}',
+        programmed_items_count INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_synced_at INTEGER,
+        last_status TEXT,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_scale_plu_profiles_biz ON scale_plu_profiles(business_id);
+
+      CREATE TABLE IF NOT EXISTS scale_hotkey_assignments (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        scale_id TEXT NOT NULL,
+        key_number INTEGER NOT NULL,
+        product_id TEXT NOT NULL,
+        plu_code TEXT NOT NULL,
+        label_override TEXT,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(scale_id, key_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_scale_hotkeys_scale ON scale_hotkey_assignments(scale_id, key_number);
+
+      CREATE TABLE IF NOT EXISTS scale_plu_sync_logs (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        scale_id TEXT NOT NULL,
+        scale_name TEXT NOT NULL,
+        transport TEXT NOT NULL DEFAULT 'ethernet_tcp',
+        action_type TEXT NOT NULL DEFAULT 'sync_plu',
+        item_count INTEGER NOT NULL DEFAULT 0,
+        bytes_sent INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 1,
+        error_message TEXT,
+        recovery_hint TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_scale_plu_sync_logs_biz ON scale_plu_sync_logs(business_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS whatsapp_outbox (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        customer_id TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        template_type TEXT NOT NULL,
+        message_body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        sent_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_panel_credentials (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        totp_secret_enc TEXT,
+        totp_enabled INTEGER NOT NULL DEFAULT 0,
+        session_version INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS license_device_bindings (
+        id TEXT PRIMARY KEY,
+        license_id TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
+        machine_fingerprint TEXT NOT NULL,
+        device_name TEXT,
+        os_platform TEXT,
+        os_arch TEXT,
+        last_seen_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE(license_id, machine_fingerprint)
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_support_sessions (
+        id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        session_code TEXT NOT NULL UNIQUE,
+        scope TEXT NOT NULL DEFAULT 'read_diagnostics',
+        granted_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_support_nodes (
+        session_code TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL DEFAULT 'biz-default',
+        license_key_hint TEXT,
+        customer_name TEXT,
+        business_name TEXT,
+        machine_fingerprint TEXT,
+        os_platform TEXT,
+        os_arch TEXT,
+        distro_name TEXT,
+        app_version TEXT,
+        runtime_strategy TEXT,
+        scope TEXT NOT NULL DEFAULT 'read_diagnostics',
+        status TEXT NOT NULL DEFAULT 'active',
+        expires_at INTEGER NOT NULL,
+        diagnostics_json TEXT NOT NULL DEFAULT '{}',
+        last_heartbeat_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_support_commands (
+        id TEXT PRIMARY KEY,
+        session_code TEXT NOT NULL,
+        command_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        issued_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        result_json TEXT,
+        error_message TEXT,
+        created_at INTEGER NOT NULL,
+        executed_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_remote_support_cmds_session ON remote_support_commands(session_code, status, created_at);
     `);
 
     // Upgrade pre-existing tables safely if booted from an older schema version
@@ -720,6 +944,14 @@ export function initializeDatabaseSchema(): void {
 
     ensureColumn('product_sources', 'business_id', "TEXT NOT NULL DEFAULT 'biz-default'");
     ensureColumn('product_sources', 'sector_key', "TEXT NOT NULL DEFAULT 'market'");
+    ensureColumn('product_sources', 'source_door', "TEXT NOT NULL DEFAULT 'sector_web'");
+    ensureColumn('product_sources', 'crawl_config_json', "TEXT NOT NULL DEFAULT '{}'");
+
+    ensureColumn('supplier_prices', 'list_price', 'REAL');
+    ensureColumn('supplier_prices', 'unit_measure_price', 'REAL');
+    ensureColumn('supplier_prices', 'source_name', 'TEXT');
+    ensureColumn('supplier_prices', 'price_status', "TEXT NOT NULL DEFAULT 'verified'");
+    ensureColumn('supplier_prices', 'anomaly_reason', 'TEXT');
 
     ensureColumn('product_images', 'source_domain', 'TEXT');
     ensureColumn('product_images', 'acquired_at', 'INTEGER');
@@ -739,11 +971,29 @@ export function initializeDatabaseSchema(): void {
     ensureColumn('users', 'session_version', 'INTEGER NOT NULL DEFAULT 1');
     ensureColumn('users', 'mfa_enabled', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('users', 'totp_secret_enc', 'TEXT');
+    ensureColumn('users', 'license_id', 'TEXT');
+
+    ensureColumn('licenses', 'customer_name', 'TEXT');
+    ensureColumn('licenses', 'bound_platform', 'TEXT');
+    ensureColumn('licenses', 'suspended_reason', 'TEXT');
+
+    ensureColumn('customers', 'whatsapp_opt_in', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('customers', 'whatsapp_opt_in_at', 'INTEGER');
 
     ensureColumn('audit_logs', 'severity', "TEXT NOT NULL DEFAULT 'info'");
     ensureColumn('audit_logs', 'prev_hash', 'TEXT');
     ensureColumn('audit_logs', 'entry_hash', 'TEXT');
     ensureColumn('hardware_configs', 'business_id', "TEXT NOT NULL DEFAULT 'biz-default'");
+
+    ensureColumn('scale_plu_profiles', 'connection_type', "TEXT NOT NULL DEFAULT 'ethernet_tcp'");
+    ensureColumn('scale_plu_profiles', 'serial_port', 'TEXT');
+    ensureColumn('scale_plu_profiles', 'baud_rate', 'INTEGER NOT NULL DEFAULT 9600');
+    ensureColumn('scale_plu_profiles', 'bluetooth_address', 'TEXT');
+    ensureColumn('scale_plu_profiles', 'settings_json', "TEXT NOT NULL DEFAULT '{}'");
+    ensureColumn('scale_plu_profiles', 'programmed_items_count', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('scale_plu_sync_logs', 'transport', "TEXT NOT NULL DEFAULT 'ethernet_tcp'");
+    ensureColumn('scale_plu_sync_logs', 'action_type', "TEXT NOT NULL DEFAULT 'sync_plu'");
+    ensureColumn('scale_plu_sync_logs', 'bytes_sent', 'INTEGER NOT NULL DEFAULT 0');
 
     // Create indexes AFTER ensureColumn guarantees columns exist on older DBs!
     db.exec(`

@@ -8,6 +8,7 @@ interface QuickPluModalProps {
   isOpen: boolean;
   onClose: () => void;
   products: Product[];
+  primarySector?: string;
   onAddProductWithWeight: (product: Product, weight: number) => void;
 }
 
@@ -15,6 +16,7 @@ export const QuickPluModal: React.FC<QuickPluModalProps> = ({
   isOpen,
   onClose,
   products,
+  primarySector,
   onAddProductWithWeight,
 }) => {
   const [mode, setMode] = useState<'plu' | 'price_check'>('plu');
@@ -227,7 +229,9 @@ export const QuickPluModal: React.FC<QuickPluModalProps> = ({
                   {pluInput ? 'Eşleşen PLU bulunamadı' : 'PLU kodu yazın'}
                 </p>
                 <p className="text-[11px] text-slate-500 text-center max-w-[180px]">
-                  Örn: Domates 101, Salatalık 102, Muz 106
+                  {primarySector === 'market' || primarySector === 'greengrocer' || !primarySector
+                    ? 'Örn: Domates 101, Salatalık 102, Muz 106'
+                    : 'Katalogdaki ürün barkod veya stok kodunu girin'}
                 </p>
               </div>
             )}

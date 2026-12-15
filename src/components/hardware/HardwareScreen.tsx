@@ -24,9 +24,24 @@ import {
 } from '../../shared/hardwareCatalog';
 import { storageService } from '../../services/storageService';
 import { audioService } from '../../services/audioService';
-import { apiFetch, getAuthToken } from '../../services/apiClient';
+import { apiFetch, apiJson, getAuthToken } from '../../services/apiClient';
+import {
+  ALL_SUPPORTED_SYMBOLOGIES,
+  BarcodeSymbology,
+  ScannerConfig,
+  ScannerHardwareType,
+  ScannedBarcodeEvent,
+  attachUniversalHidScannerListener,
+  classifyBarcodeSymbology,
+  connectScannerSerialPort,
+  disconnectScannerSerialPort,
+  loadScannerConfig,
+  saveScannerConfig,
+  subscribeSerialScans,
+} from '../../services/universalScanner';
 import { parseScaleData } from '../../services/scaleProtocolParser';
 import { PosHeaderBar } from '../layout/PosHeaderBar';
+import { CustomerDisplayScreen } from '../pos/CustomerDisplayScreen';
 import {
   Scale,
   Cpu,
@@ -53,11 +68,16 @@ import {
   Barcode,
   Layers,
   Sparkles,
+  KeyRound,
+  Copy,
+  Bluetooth,
 } from 'lucide-react';
+import { ScaleProgrammingPanel } from './ScaleProgrammingPanel';
 
 interface HardwareScreenProps {
   embedded?: boolean;
   focusSection?: 'scale' | 'printer';
+  onProductsRefresh?: () => Promise<void> | void;
 }
 
 const CATEGORY_LABELS: Record<HardwareCategory, string> = {
@@ -76,6 +96,7 @@ const OKC_MODELS = MARKET_HARDWARE_CATALOG.filter((m) => m.category === 'okc_pos
 export const HardwareScreen: React.FC<HardwareScreenProps> = ({
   embedded = false,
   focusSection,
+  onProductsRefresh,
 }) => {
   const printerCardRef = React.useRef<HTMLDivElement>(null);
   const [scaleConfig, setScaleConfig] = useState<ScaleConfig>(hardwareManager.getConfig());
@@ -105,9 +126,22 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
   const [catalogQuery, setCatalogQuery] = useState<string>('');
   const [showProtocolsDrawer, setShowProtocolsDrawer] = useState<boolean>(false);
 
-  // HID Keyboard Wedge Barcode Scanner Live Test
+  // HID Keyboard Wedge & Universal Barcode Scanner Settings + Live Test
   const [hidTestValue, setHidTestValue] = useState<string>('');
   const [lastScannedBarcode, setLastScannedBarcode] = useState<string | null>(null);
+  const [scannerConfig, setScannerConfig] = useState<ScannerConfig>(() => loadScannerConfig());
+  const [lastHidEvent, setLastHidEvent] = useState<ScannedBarcodeEvent | null>(null);
+  const [scannerSerialLabel, setScannerSerialLabel] = useState<string | null>(null);
+  const [scannerSerialError, setScannerSerialError] = useState<string | null>(null);
+
+  // OS Privilege Elevation Guide state
+  const [privilegePlatform, setPrivilegePlatform] = useState<'win32' | 'darwin' | 'linux'>(() => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+    if (ua.includes('win')) return 'win32';
+    if (ua.includes('mac')) return 'darwin';
+    return 'linux';
+  });
+  const [privilegeGuide, setPrivilegeGuide] = useState<any>(null);
 
   // OKC Test state
   const [okcTestStatus, setOkcTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -136,12 +170,25 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2800);
   };
 
+  const refreshPrivileges = async (targetPlatform: string = privilegePlatform) => {
+    if (!getAuthToken()) return;
+    try {
+      const priv = await apiJson<any>(
+        `/api/system/privilege-helper?platform=${encodeURIComponent(targetPlatform)}`
+      ).catch(() => null);
+      if (priv) setPrivilegeGuide(priv);
+    } catch {
+      // ignore offline
+    }
+  };
+
   const refreshServerHardware = async () => {
     const res = await hardwareManager.hydrateFromServer();
     setInstalledDevices(res.devices || []);
     setScaleConfig(hardwareManager.getConfig());
     setOkcConfig(hardwareManager.getOkcConfig());
     setPrinterConfig((prev) => ({ ...prev, ...storageService.getPrinterConfig() }));
+    await refreshPrivileges();
   };
 
   useEffect(() => {
@@ -152,11 +199,47 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     const unsubLogs = hardwareManager.subscribeLogs((log) => {
       setLogs((prev) => [log, ...prev.slice(0, 59)]);
     });
+    const detachHid = attachUniversalHidScannerListener({
+      allowInsideInputs: true,
+      shouldInterceptInput: (el) => el?.getAttribute('data-scanner-test') === 'true',
+      onScan: (evt) => {
+        setLastHidEvent(evt);
+        setLastScannedBarcode(evt.code);
+        audioService.beepBarcode();
+        showToast(`Okuyucu Testi (${evt.symbology}): ${evt.code}`);
+      },
+    });
+    const unsubSerialScan = subscribeSerialScans((evt) => {
+      setLastHidEvent(evt);
+      setLastScannedBarcode(evt.code);
+      audioService.beepBarcode();
+    });
+    const detachHotplug = hardwareManager.attachHotplugWatchers((eventType, action) => {
+      const label = eventType === 'usb' ? 'USB' : 'COM / Seri Port';
+      showToast(
+        action === 'connect'
+          ? `Yeni ${label} donanım takıldı — otomatik taranıyor...`
+          : `${label} donanım çıkarıldı.`
+      );
+      if (action === 'connect' && getAuthToken()) {
+        handleUniversalAutoScan(true).catch(() => {});
+      }
+    });
     return () => {
       unsubScale();
       unsubLogs();
+      detachHid();
+      unsubSerialScan();
+      detachHotplug();
     };
   }, []);
+
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    apiJson<any>(`/api/system/privilege-helper?platform=${encodeURIComponent(privilegePlatform)}`)
+      .then((priv) => setPrivilegeGuide(priv))
+      .catch(() => {});
+  }, [privilegePlatform]);
 
   useEffect(() => {
     if (focusSection === 'printer') {
@@ -193,16 +276,16 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
         .map((s) => s.trim())
         .filter((s) => s.length >= 7);
 
-      const commonPorts = [9100, 5000, 4100, 4444, 4001];
+      const commonPorts = [9100, 5000, 4100, 4444, 4001, 5002];
       const lanTargets: Array<{ ipAddress: string; tcpPort: number }> = [];
-      for (const host of rawHosts.slice(0, 3)) {
+      for (const host of rawHosts.slice(0, 4)) {
         for (const tcpPort of commonPorts) {
           lanTargets.push({ ipAddress: host, tcpPort });
         }
       }
 
       const result = await hardwareManager.scanAllHardware({
-        lanTargets: lanTargets.slice(0, 16),
+        lanTargets: lanTargets.slice(0, 24),
         extraBrowserDevices,
       });
       setScanResult(result);
@@ -267,16 +350,16 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
         .map((s) => s.trim())
         .filter((s) => s.length >= 7);
 
-      const commonPorts = [9100, 5000, 4100, 4444, 4001];
+      const commonPorts = [9100, 5000, 4100, 4444, 4001, 5002];
       const lanTargets: Array<{ ipAddress: string; tcpPort: number }> = [];
-      for (const host of rawHosts.slice(0, 3)) {
+      for (const host of rawHosts.slice(0, 4)) {
         for (const tcpPort of commonPorts) {
           lanTargets.push({ ipAddress: host, tcpPort });
         }
       }
 
       const res = await hardwareManager.aiAutoScanAndSetup({
-        lanTargets: lanTargets.slice(0, 16),
+        lanTargets: lanTargets.slice(0, 24),
         extraBrowserDevices,
         includeSectorBaselineIfEmpty: true,
       });
@@ -335,7 +418,9 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
           : model.category === 'printer'
           ? printerConfig.ipAddress || '192.168.1.100'
           : model.category === 'scale'
-          ? scaleConfig.ipAddress || scaleConfig.port || 'COM1'
+          ? model.defaultProtocol === 'ethernet_tcp'
+            ? scaleConfig.ipAddress || '192.168.1.50'
+            : scaleConfig.port || 'COM1'
           : 'HID-USB');
 
       const connType =
@@ -511,6 +596,25 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     showToast('Terazi port bağlantısı kapatıldı');
   };
 
+  const handleConnectBluetoothScale = async () => {
+    setConnecting(true);
+    setConnError(null);
+    const res = await hardwareManager.connectBluetoothScale();
+    setConnecting(false);
+    if (!res.success) {
+      setConnError(res.error || 'Bluetooth terazi bağlanamadı');
+    } else {
+      setScaleConfig(hardwareManager.getConfig());
+      showToast(`Bluetooth terazi bağlandı: ${res.deviceName}`);
+    }
+  };
+
+  const handleDisconnectBluetoothScale = async () => {
+    await hardwareManager.disconnectBluetoothScale();
+    setScaleConfig(hardwareManager.getConfig());
+    showToast('Bluetooth terazi bağlantısı kesildi');
+  };
+
   const handleTestEthernetScale = async () => {
     setConnecting(true);
     setConnError(null);
@@ -612,24 +716,63 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     }
   };
 
+  const updateScannerField = <K extends keyof ScannerConfig>(key: K, value: ScannerConfig[K]) => {
+    const saved = saveScannerConfig({ [key]: value });
+    setScannerConfig(saved);
+  };
+
+  const toggleScannerSymbology = (sym: BarcodeSymbology) => {
+    const exists = scannerConfig.enabledSymbologies.includes(sym);
+    const next = exists
+      ? scannerConfig.enabledSymbologies.filter((s) => s !== sym)
+      : [...scannerConfig.enabledSymbologies, sym];
+    if (next.length === 0) return;
+    updateScannerField('enabledSymbologies', next);
+  };
+
+  const handleConnectScannerSerial = async () => {
+    setScannerSerialError(null);
+    const res = await connectScannerSerialPort();
+    if (!res.success) {
+      setScannerSerialError(res.error || 'Seri/Bluetooth okuyucu açılamadı.');
+    } else {
+      setScannerSerialLabel(res.portLabel || 'Seri Okuyucu Aktif');
+      showToast(`${res.portLabel || 'Seri port okuyucu'} bağlandı`);
+    }
+  };
+
+  const handleDisconnectScannerSerial = async () => {
+    await disconnectScannerSerialPort();
+    setScannerSerialLabel(null);
+    showToast('Seri/COM okuyucu bağlantısı kesildi');
+  };
+
   const handleHidScannerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && hidTestValue.trim()) {
       e.preventDefault();
       const code = hidTestValue.trim();
+      const sym = classifyBarcodeSymbology(code);
       setLastScannedBarcode(code);
+      setLastHidEvent({
+        raw: code,
+        code,
+        symbology: sym,
+        source: 'test_panel',
+        timestamp: Date.now(),
+      });
       setHidTestValue('');
       audioService.beepBarcode();
       hardwareManager.addLog({
         timestamp: Date.now(),
         direction: 'RX',
         transport: 'HID',
-        raw: `HID KLAVYE BARKOD: ${code}`,
+        raw: `HID KLAVYE BARKOD (${sym}): ${code}`,
         hex: Array.from(new TextEncoder().encode(code))
           .slice(0, 16)
           .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
           .join(' '),
       });
-      showToast(`Barkod okuyucu doğrulandı: ${code}`);
+      showToast(`Barkod okuyucu doğrulandı (${sym}): ${code}`);
     }
   };
 
@@ -638,6 +781,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     real_serial: 'RS-232 COM',
     usb_serial: 'USB PORT',
     ethernet: 'ETHERNET / LAN',
+    bluetooth: 'BLUETOOTH',
   };
 
   return (
@@ -669,7 +813,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
               <span>EVRENSEL DONANIM, ÖKC YAZAR KASA & OTOMATİK SÜRÜCÜ KURULUMU</span>
             </h1>
             <p className="text-[11px] text-slate-600 mt-0.5">
-              RS-232, USB CDC, WebUSB/HID, Ethernet TCP/IP, Bluetooth SPP, GİB GMP3, ESC/POS & ZPL/TSPL tam protokol desteği
+              RS-232, USB CDC, WebUSB/HID, Ethernet TCP/IP, Bluetooth BLE/SPP, GİB GMP3, ESC/POS & ZPL/TSPL tam protokol desteği
             </p>
           </div>
 
@@ -688,6 +832,14 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Full Scale Programming & Multi-Transport Center (IP / USB / Bluetooth) */}
+        {focusSection !== 'printer' && (
+          <ScaleProgrammingPanel
+            onProductsRefresh={onProductsRefresh}
+            onStatusToast={showToast}
+          />
+        )}
 
         {/* =================================================================== */}
         {/* AUTO-SCAN, DRIVER AUTO-INSTALLER & INSTALLED DEVICES PANEL          */}
@@ -752,7 +904,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               <div className="p-2.5 rounded-sm bg-slate-50 border border-slate-300 space-y-1.5">
                 <label className="block text-[11px] font-extrabold text-slate-800">
-                  Ağ (LAN) Cihaz IP Taraması (ÖKC 5000/4100/4444 • Yazıcı 9100 • Terazi 4001):
+                  Ağ (LAN) Cihaz IP Taraması (ÖKC 5000/4100/4444 • Yazıcı 9100 • Terazi 4001/5002):
                 </label>
                 <div className="flex gap-1.5">
                   <input
@@ -1194,7 +1346,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
             </div>
 
             <div className="p-3.5 space-y-3 flex-1">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-slate-200 p-1 rounded-sm border border-slate-400">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 bg-slate-200 p-1 rounded-sm border border-slate-400">
                 <button
                   type="button"
                   onClick={() => handleModeChange('ethernet')}
@@ -1205,7 +1357,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                   }`}
                 >
                   <Network className="w-3.5 h-3.5" />
-                  <span>Ethernet / LAN</span>
+                  <span>Ethernet / IP</span>
                 </button>
                 <button
                   type="button"
@@ -1217,7 +1369,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                   }`}
                 >
                   <Cable className="w-3.5 h-3.5" />
-                  <span>RS-232 Port</span>
+                  <span>RS-232 COM</span>
                 </button>
                 <button
                   type="button"
@@ -1230,6 +1382,18 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                 >
                   <Usb className="w-3.5 h-3.5" />
                   <span>USB Port</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('bluetooth')}
+                  className={`py-1.5 px-1 rounded-sm text-[11px] font-extrabold cursor-pointer flex items-center justify-center gap-1 transition-all ${
+                    scaleConfig.mode === 'bluetooth'
+                      ? 'bg-gradient-to-b from-[#0891b2] to-[#164e63] text-white shadow border border-cyan-950'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <Bluetooth className="w-3.5 h-3.5" />
+                  <span>Bluetooth</span>
                 </button>
                 <button
                   type="button"
@@ -1422,6 +1586,55 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                 </div>
               )}
 
+              {scaleConfig.mode === 'bluetooth' && (
+                <div className="p-3 bg-cyan-50 border border-cyan-500 rounded-sm space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-cyan-950 flex items-center gap-1.5">
+                      <Bluetooth className="w-4 h-4 text-cyan-700" />
+                      Bluetooth Kablosuz Terazi (BLE GATT / SPP)
+                    </span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-sm font-mono font-extrabold ${
+                        scaleState.isConnected ? 'bg-emerald-700 text-white' : 'bg-slate-300 text-slate-800'
+                      }`}
+                    >
+                      {scaleState.isConnected ? 'BT BAĞLI' : 'BEKLEMEDE'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-700">
+                    Bluetooth teraziyi doğrudan eşleştirip canlı tartım ve programlama verisi akışı sağlar.
+                    {scaleConfig.bluetoothDeviceName ? ` Son cihaz: ${scaleConfig.bluetoothDeviceName}` : ''}
+                  </p>
+                  {connError && (
+                    <div className="text-[11px] text-red-700 font-bold flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>{connError}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 pt-1">
+                    {!scaleState.isConnected ? (
+                      <button
+                        type="button"
+                        onClick={handleConnectBluetoothScale}
+                        disabled={connecting}
+                        className="flex-1 py-2 rounded-sm bg-gradient-to-b from-[#0891b2] to-[#164e63] text-white text-xs font-extrabold border border-cyan-950 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Bluetooth className="w-3.5 h-3.5" />
+                        <span>{connecting ? 'Eşleştiriliyor...' : 'Bluetooth Terazi Tara & Bağla'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleDisconnectBluetoothScale}
+                        className="flex-1 py-2 rounded-sm bg-gradient-to-b from-[#dc2626] to-[#7f1d1d] text-white text-xs font-extrabold border border-red-950 cursor-pointer"
+                      >
+                        Bluetooth Bağlantısını Kes
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Terazi Protokolü:</label>
@@ -1430,13 +1643,39 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                     onChange={(e) => updateScaleField('protocol', e.target.value as ScaleProtocol)}
                     className="w-full py-1.5 px-2 rounded-sm bg-white border border-slate-400 text-slate-900 font-bold"
                   >
-                    <option value="CAS">CAS (ST,GS,+001.450kg)</option>
-                    <option value="TEM">TEM (WN001.450kg)</option>
-                    <option value="DIKOMSAN">Dikomsan (ST,+01.450kg)</option>
-                    <option value="DESIS">Desis (ST, 1.450 kg)</option>
-                    <option value="METTLER_TOLEDO">Mettler Toledo (S S 1.450 kg)</option>
-                    <option value="AVERY_BERKEL">Avery Berkel (ST 1.450 KG)</option>
-                    <option value="CUSTOM">Özel Protokol (Custom Regex)</option>
+                    <optgroup label="Etiketli Market & Şarküteri Terazileri">
+                      <option value="CAS">CAS (CL5000 / CL3000 / ER-Plus)</option>
+                      <option value="ACLAS">Aclas (LS2X / OS2X / PS1X)</option>
+                      <option value="DIGI">Digi / Teraoka (SM-100 / SM-5300 / DS)</option>
+                      <option value="BIZERBA">Bizerba (SC II / XC II / K-Class)</option>
+                      <option value="DIBAL">Dibal (D-900 / G-310 / Mistral)</option>
+                      <option value="ISHIDA">Ishida (Uni-3 / Uni-7 / Astra)</option>
+                      <option value="METTLER_TOLEDO">Mettler Toledo (bPlus / FreshWay / 8217)</option>
+                      <option value="AVERY_BERKEL">Avery Berkel (XM / XT / FX / M200)</option>
+                      <option value="RONGTA">Rongta (RLS1000 / RLS1100)</option>
+                      <option value="EPELSA">Epelsa (TouchScale / Jupiter)</option>
+                      <option value="MARQUES">Marques (BM5 / BM500)</option>
+                    </optgroup>
+                    <optgroup label="Kasa & Ticari Teraziler">
+                      <option value="TEM">TEM (EGE / ATA / T-EK)</option>
+                      <option value="DIKOMSAN">Dikomsan (HT / JS / PRO-ET)</option>
+                      <option value="DESIS">Desis (H2C / H5B / B5)</option>
+                      <option value="T_SCALE">T-Scale (M8 / QHW / T28)</option>
+                      <option value="JADEVER">Jadever / Hana (JLP / HSB)</option>
+                    </optgroup>
+                    <optgroup label="Kasa Altı Tarayıcı-Terazi Sistemleri">
+                      <option value="DATALOGIC">Datalogic Magellan (9300i / 9800i)</option>
+                      <option value="HONEYWELL">Honeywell Stratos (2400 / 2700)</option>
+                      <option value="ZEBRA_SCALE">Zebra MP7000 / MP7001</option>
+                    </optgroup>
+                    <optgroup label="Endüstriyel Baskül & Hassas Teraziler">
+                      <option value="BAYKON">Baykon (BX1 / BX30 / BXR)</option>
+                      <option value="ESIT">Esit (Art / Smart-2 / PWI)</option>
+                      <option value="OHAUS">Ohaus (Defender / Ranger / Valor)</option>
+                      <option value="SARTORIUS">Sartorius (Entris II / Midrics)</option>
+                      <option value="KERN">Kern (EOE / IFS / PCB)</option>
+                    </optgroup>
+                    <option value="CUSTOM">Özel / Evrensel Protokol (Custom Regex)</option>
                   </select>
                 </div>
 
@@ -1947,38 +2186,263 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
             </div>
           </div>
 
-          {/* Card 4: Customer Pole Display (2-Line VFD) */}
+          {/* Card 4: Customer Pole Display & Live Second Screen */}
+          <div className="bg-white rounded-sm border border-slate-400 shadow-sm overflow-hidden flex flex-col">
+            <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white px-3 py-2 flex items-center justify-between border-b border-blue-950 gap-2">
+              <h2 className="text-xs font-extrabold flex items-center gap-1.5">
+                <Tv className="w-4 h-4" />
+                <span>MÜŞTERİ EKRANI (CANLI 2. EKRAN &amp; VFD)</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  const url =
+                    typeof window !== 'undefined'
+                      ? `${window.location.origin}/customer-display`
+                      : '/customer-display';
+                  navigator.clipboard?.writeText(url).catch(() => {});
+                  showToast('Müşteri ekranı URL kopyalandı');
+                }}
+                className="text-[10px] bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-0.5 rounded-sm font-mono font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                <span>/customer-display Kopyala</span>
+              </button>
+            </div>
+
+            <div className="p-3 space-y-2.5 flex-1">
+              <CustomerDisplayScreen embedded />
+
+              <div className="bg-slate-50 border border-slate-300 rounded-sm p-2.5 text-[11px] text-slate-700 space-y-1 font-medium">
+                <p>• Satış ekranında okutulan her ürün ve toplam anlık olarak bu müşteri ekranına yansır.</p>
+                <p>• Çift monitörlü kasalarda ikinci ekranda <span className="font-mono font-bold">/customer-display</span> yolunu açarak tam ekran çalıştırabilirsiniz.</p>
+                <p>• RS-232 / USB VFD pole ekran köprüleriyle de uyumludur.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* =================================================================== */}
+        {/* EVRENSEL BARKOD OKUYUCU, ETHERNET PLU TERAZİ & İŞLETİM SİSTEMİ İZİN  */}
+        {/* =================================================================== */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {/* Card A: Universal Barcode Scanner Settings & Live HID/COM Test */}
           <div className="bg-white rounded-sm border border-slate-400 shadow-sm overflow-hidden flex flex-col">
             <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white px-3 py-2 flex items-center justify-between border-b border-blue-950">
               <h2 className="text-xs font-extrabold flex items-center gap-1.5">
-                <Tv className="w-4 h-4" />
-                <span>MÜŞTERİ EKRANI (2-SATIR VFD POLE DISPLAY)</span>
+                <Barcode className="w-4 h-4 text-emerald-300" />
+                <span>EVRENSEL BARKOD OKUYUCU AYARLARI &amp; CANLI TEST</span>
               </h2>
-              <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-sm font-mono font-bold">
-                AKTİF SİMÜLASYON
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-sm bg-emerald-600 text-white">
+                {scannerSerialLabel ? 'COM/BT BAĞLI' : 'HID HAZIR'}
               </span>
             </div>
 
-            <div className="p-3.5 space-y-3 flex-1">
-              <p className="text-xs text-slate-600 font-medium">
-                Kasa önünde müşteriye dönük 2x20 karakter mavi-yeşil floresan (VFD) ekran simülasyonu:
-              </p>
-
-              <div className="bg-[#090d0a] border-4 border-slate-700 rounded-sm p-5 font-mono shadow-inner">
-                <div className="text-teal-400 text-lg sm:text-xl font-bold tracking-widest leading-relaxed">
-                  <div>DOMATES SALKIM 1.450</div>
-                  <div className="flex justify-between">
-                    <span>44.50 TL/KG</span>
-                    <span>64.53 TL</span>
-                  </div>
+            <div className="p-3 space-y-2.5 text-xs flex-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="col-span-2">
+                  <label className="block text-[11px] font-extrabold text-slate-700 mb-0.5">
+                    Okuyucu Türü
+                  </label>
+                  <select
+                    data-testid="scanner-type-select"
+                    value={scannerConfig.scannerType}
+                    onChange={(e) => updateScannerField('scannerType', e.target.value as ScannerHardwareType)}
+                    className="w-full py-1.5 px-2 rounded-sm border border-slate-400 bg-white font-bold"
+                  >
+                    <option value="usb_hid">USB El Tipi Okuyucu (HID Klavye)</option>
+                    <option value="serial_com">Seri Port (COM / RS-232)</option>
+                    <option value="bluetooth">Bluetooth Kablosuz Okuyucu</option>
+                    <option value="counter_fixed">Masaüstü Sabit Okuyucu</option>
+                    <option value="laser_ccd_2d">Lazer / CCD / 2D &amp; QR Okuyucu</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-700 mb-0.5">Ön Ek (Prefix)</label>
+                  <input
+                    type="text"
+                    value={scannerConfig.prefix}
+                    onChange={(e) => updateScannerField('prefix', e.target.value)}
+                    placeholder="Opsiyonel"
+                    className="w-full py-1.5 px-2 rounded-sm border border-slate-400 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-700 mb-0.5">Son Ek (Suffix)</label>
+                  <select
+                    value={scannerConfig.suffix}
+                    onChange={(e) => updateScannerField('suffix', e.target.value)}
+                    className="w-full py-1.5 px-2 rounded-sm border border-slate-400 bg-white font-mono font-bold"
+                  >
+                    <option value="ENTER">ENTER</option>
+                    <option value="TAB">TAB</option>
+                    <option value="CRLF">CRLF</option>
+                    <option value="NONE">YOK</option>
+                  </select>
                 </div>
               </div>
 
-              <div className="bg-slate-50 border border-slate-300 rounded-sm p-3 text-xs text-slate-700 space-y-1 font-medium">
-                <p>• RS-232, USB Sanal COM ve Ethernet TCP/IP köprüleri ile tam uyumlu.</p>
-                <p>• Ürün okutulduğunda otomatik olarak ürün adı, tartım miktarı ve tutar güncellenir.</p>
-                <p>• Satış bittiğinde "TOPLAM: 135.50 TL / PARA USTU: 14.50 TL" mesajı gösterilir.</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-700 mb-0.5">
+                    HID Hız Eşiği (ms)
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={150}
+                    value={scannerConfig.speedThresholdMs}
+                    onChange={(e) => updateScannerField('speedThresholdMs', Number(e.target.value) || 65)}
+                    className="w-full py-1 px-2 rounded-sm border border-slate-400 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-700 mb-0.5">
+                    COM Baud Hızı
+                  </label>
+                  <select
+                    value={scannerConfig.baudRate}
+                    onChange={(e) => updateScannerField('baudRate', Number(e.target.value) || 9600)}
+                    className="w-full py-1 px-2 rounded-sm border border-slate-400 bg-white font-mono font-bold"
+                  >
+                    <option value={9600}>9600 bps</option>
+                    <option value={19200}>19200 bps</option>
+                    <option value={38400}>38400 bps</option>
+                    <option value={115200}>115200 bps</option>
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  {scannerSerialLabel ? (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectScannerSerial}
+                      className="w-full py-1.5 px-2 rounded-sm bg-red-700 hover:bg-red-800 text-white font-extrabold text-[11px] cursor-pointer"
+                    >
+                      COM Bağlantısını Kes
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleConnectScannerSerial}
+                      className="w-full py-1.5 px-2 rounded-sm bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-[11px] flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Cable className="w-3.5 h-3.5 text-sky-300" />
+                      <span>Seri/COM Okuyucu Bağla</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {scannerSerialError && (
+                <div className="p-2 bg-red-50 border border-red-300 text-red-800 rounded-sm text-[11px] font-bold">
+                  {scannerSerialError}
+                </div>
+              )}
+
+              <div>
+                <div className="text-[11px] font-extrabold text-slate-700 mb-1">
+                  Desteklenen Barkod Türleri (8 Standart)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_SUPPORTED_SYMBOLOGIES.map((sym) => {
+                    const active = scannerConfig.enabledSymbologies.includes(sym);
+                    return (
+                      <label
+                        key={sym}
+                        className={`px-2 py-1 rounded-sm border text-[10.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                          active
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                            : 'bg-slate-100 border-slate-300 text-slate-500'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={() => toggleScannerSymbology(sym)}
+                        />
+                        <span>{sym}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-slate-50 border border-slate-300 rounded-sm space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-extrabold text-slate-800">Canlı Okuyucu Test Alanı</span>
+                  {lastHidEvent && (
+                    <span className="font-mono font-black text-emerald-700">
+                      {lastHidEvent.symbology} • {lastHidEvent.code}
+                      {lastHidEvent.avgKeystrokeMs !== undefined ? ` (${lastHidEvent.avgKeystrokeMs}ms)` : ''}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  data-scanner-test="true"
+                  value={hidTestValue}
+                  onChange={(e) => setHidTestValue(e.target.value)}
+                  onKeyDown={handleHidScannerKeyDown}
+                  placeholder="Barkod veya QR okutun (otomatik tür algılama + hızlı HID testi)..."
+                  className="w-full py-1.5 px-2.5 rounded-sm border border-slate-400 bg-white font-mono text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Card B: OS Privilege Elevation & Driver Guide */}
+          <div className="space-y-3 flex flex-col">
+            <div className="bg-white rounded-sm border border-slate-400 shadow-sm overflow-hidden">
+              <div className="bg-slate-900 text-white px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold flex items-center gap-1.5">
+                  <KeyRound className="w-4 h-4 text-amber-300" />
+                  <span>İŞLETİM SİSTEMİ DONANIM İZİN &amp; SÜRÜCÜ REHBERİ</span>
+                </span>
+                <div className="flex gap-1">
+                  {(['win32', 'darwin', 'linux'] as const).map((plat) => (
+                    <button
+                      key={plat}
+                      type="button"
+                      onClick={() => setPrivilegePlatform(plat)}
+                      className={`px-2 py-0.5 rounded-sm text-[10px] font-bold cursor-pointer ${
+                        privilegePlatform === plat
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                      }`}
+                    >
+                      {plat === 'win32' ? 'Windows' : plat === 'darwin' ? 'macOS' : 'Linux'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {privilegeGuide && (
+                <div className="p-2.5 text-[11px] space-y-1.5">
+                  <div className="font-bold text-slate-900">
+                    Yetki Mekanizması: <span className="text-indigo-800">{privilegeGuide.mechanism}</span>
+                  </div>
+                  <p className="text-slate-700">{privilegeGuide.plainTurkishSummary}</p>
+                  {Array.isArray(privilegeGuide.requiresRootOrAdminFor) && (
+                    <div className="flex flex-wrap gap-1">
+                      {privilegeGuide.requiresRootOrAdminFor.map((req: string) => (
+                        <span
+                          key={req}
+                          className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded-sm text-[10px] font-semibold"
+                        >
+                          {req}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="p-1.5 bg-slate-950 text-emerald-300 rounded-sm font-mono text-[10px] break-all">
+                    {privilegeGuide.recommendedCommand}
+                  </div>
+                  {privilegeGuide.udevRuleHint && (
+                    <div className="p-1.5 bg-amber-50 border border-amber-300 text-amber-950 rounded-sm font-mono text-[10px]">
+                      udev: {privilegeGuide.udevRuleHint}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2002,7 +2466,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
                 type="text"
                 value={catalogQuery}
                 onChange={(e) => setCatalogQuery(e.target.value)}
-                placeholder="Beko, Ingenico, CAS, Epson..."
+                placeholder="Beko, Ingenico, Aclas, CAS, Epson..."
                 className="w-full pl-7 pr-2 py-1 rounded-sm bg-slate-800 border border-slate-600 text-white text-[11px] placeholder:text-slate-400"
               />
             </div>

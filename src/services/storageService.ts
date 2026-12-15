@@ -1,4 +1,8 @@
 import { Product, Sale, Cart, ZReport, PrinterConfig } from '../types/pos';
+import {
+  filterProductsForSectors,
+  getStarterProductsForSector,
+} from '../shared/sectorRegistry';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'market_pos_products_v5',
@@ -134,24 +138,29 @@ export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
 };
 
 class StorageService {
-  getProducts(): Product[] {
+  getProducts(sectorKey?: string): Product[] {
     try {
       const dataV5 = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
       if (dataV5) {
         const parsed: Product[] = JSON.parse(dataV5);
-        return normalizeProductAssetImages(parsed);
+        const normalized = normalizeProductAssetImages(parsed);
+        return sectorKey ? filterProductsForSectors(normalized, sectorKey) : normalized;
       }
       const legacyV4 = localStorage.getItem(STORAGE_KEYS.LEGACY_PRODUCTS_V4);
       if (legacyV4) {
         const migrated = normalizeProductAssetImages(JSON.parse(legacyV4));
         this.saveProducts(migrated);
-        return migrated;
+        return sectorKey ? filterProductsForSectors(migrated, sectorKey) : migrated;
       }
     } catch {
       // fallback
     }
-    this.saveProducts(INITIAL_PRODUCTS);
-    return INITIAL_PRODUCTS;
+    const starter =
+      sectorKey && sectorKey !== 'market'
+        ? getStarterProductsForSector(sectorKey)
+        : INITIAL_PRODUCTS;
+    this.saveProducts(starter);
+    return starter;
   }
 
   saveProducts(products: Product[]): void {
@@ -343,8 +352,8 @@ class StorageService {
   }
 
   // CSV Export & Import
-  exportProductsToCSV(): string {
-    const products = this.getProducts();
+  exportProductsToCSV(customProducts?: Product[]): string {
+    const products = customProducts ?? this.getProducts();
     const headers = [
       'id',
       'barcode',
@@ -378,7 +387,10 @@ class StorageService {
     return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
   }
 
-  importProductsFromCSV(csvText: string): { success: boolean; count: number; error?: string } {
+  importProductsFromCSV(
+    csvText: string,
+    defaultSectorKey?: string
+  ): { success: boolean; count: number; importedProducts?: Product[]; error?: string } {
     try {
       const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
       if (lines.length < 2) return { success: false, count: 0, error: 'Dosya boş veya geçersiz format.' };
@@ -390,18 +402,21 @@ class StorageService {
           const barcode = parts[1]?.trim() || '';
           const name = parts[3]?.replace(/^"|"$/g, '').trim() || 'Ürün';
           const price = parseFloat(parts[6]) || 0;
+          const parsedStock = parseFloat(parts[9]);
+          const parsedMinAlert = parseFloat(parts[10]);
           importedProducts.push({
             id: parts[0]?.trim() || `p-imp-${Date.now()}-${i}`,
-            barcode: barcode || `${Date.now()}${i}`,
+            sectorKey: defaultSectorKey || 'market',
+            barcode,
             pluCode: parts[2]?.trim() || undefined,
             name,
-            category: parts[4]?.trim() || 'Genel',
+            category: parts[4]?.trim() || 'KARMA',
             unit: (parts[5]?.trim() as any) || 'piece',
             price,
             costPrice: parseFloat(parts[7]) || price * 0.7,
             vatRate: (parseInt(parts[8], 10) as any) || 10,
-            stock: parseFloat(parts[9]) || 10,
-            minStockAlert: parseFloat(parts[10]) || 5,
+            stock: Number.isFinite(parsedStock) ? parsedStock : 10,
+            minStockAlert: Number.isFinite(parsedMinAlert) ? parsedMinAlert : 5,
             expiryDate: parts[11]?.trim() || undefined,
             isWeighable: parts[12]?.trim() === '1' || parts[12]?.toLowerCase() === 'true',
             favorite: true,
@@ -410,8 +425,13 @@ class StorageService {
       }
 
       if (importedProducts.length > 0) {
-        this.saveProducts(importedProducts);
-        return { success: true, count: importedProducts.length };
+        const current = this.getProducts();
+        const byId = new Map<string, Product>(current.map((p) => [p.id, p]));
+        for (const imp of importedProducts) {
+          byId.set(imp.id, imp);
+        }
+        this.saveProducts(Array.from(byId.values()));
+        return { success: true, count: importedProducts.length, importedProducts };
       }
       return { success: false, count: 0, error: 'Geçerli ürün satırı bulunamadı.' };
     } catch (err: any) {
