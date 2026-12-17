@@ -1,3 +1,4 @@
+
 name: Build & Release Desktop Installers
 
 on:
@@ -22,6 +23,7 @@ jobs:
     name: Desktop (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +35,7 @@ jobs:
             eb_args: "--win --x64"
             artifact_paths: |
               release/*.exe
+
           - label: macOS
             os: macos-latest
             platform: mac
@@ -40,6 +43,7 @@ jobs:
             eb_args: "--mac --arm64 --x64"
             artifact_paths: |
               release/*.dmg
+
           - label: Linux
             os: ubuntu-latest
             platform: linux
@@ -66,11 +70,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22 LTS
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
+
+      - name: Verify Node and npm
+        run: |
+          node --version
+          npm --version
+          node -p "process.platform + ' ' + process.arch"
 
       - name: Configure Windows Long Paths
         if: matrix.platform == 'win'
@@ -84,35 +94,39 @@ jobs:
           sudo apt-get install -y --no-install-recommends fakeroot dpkg squashfs-tools desktop-file-utils rpm
           sudo apt-get install -y --no-install-recommends libfuse2t64 || sudo apt-get install -y --no-install-recommends libfuse2 || true
 
-      - name: Install Dependencies (Cross-Platform Lockfile-Safe)
+      - name: Install Dependencies
         run: |
           install_deps() {
-            local lock_marker="linux-x64"
-            if [ "${{ matrix.platform }}" = "win" ]; then
-              lock_marker="win32-x64"
-            elif [ "${{ matrix.platform }}" = "mac" ]; then
-              lock_marker="darwin-"
-            fi
+            echo "Installing dependencies for ${{ matrix.platform }}..."
 
-            if [ -f package-lock.json ] && grep -q "${lock_marker}" package-lock.json; then
-              echo "package-lock.json includes ${lock_marker} bindings; running npm ci..."
-              if npm ci --legacy-peer-deps --no-audit --no-fund; then
-                return 0
-              fi
-              echo "npm ci failed; falling back to npm install..."
-            else
-              echo "Running npm install so native bindings for ${{ matrix.platform }} are resolved..."
-            fi
-            npm install --legacy-peer-deps --no-audit --no-fund
+            npm ci --include=optional --legacy-peer-deps --no-audit --no-fund
           }
-          install_deps || (sleep 10 && install_deps) || (sleep 20 && install_deps)
+
+          install_deps || {
+            echo "npm ci failed. Retrying..."
+            sleep 10
+            install_deps
+          }
+
+      - name: Verify TypeScript Installation
+        run: |
+          echo "Checking TypeScript..."
+          npm ls typescript
+
+          node -e "console.log(require('./node_modules/typescript/package.json').version)"
+
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            npm ls @typescript/typescript-win32-x64 || true
+          fi
 
       - name: Verify Code & Build Web + Server Bundles
         run: |
           npm run lint
+
           if [ "${{ matrix.platform }}" = "linux" ]; then
             npx tsx --test src/server/*.test.ts src/services/posLogic.test.ts
           fi
+
           npm run build:desktop-bundle
 
       - name: Install Latest Stable Electron & electron-builder
@@ -120,7 +134,9 @@ jobs:
           install_eb() {
             npm install --no-save --legacy-peer-deps --no-audit --no-fund electron@latest electron-builder@latest
           }
+
           install_eb || (sleep 10 && install_eb) || (sleep 20 && install_eb)
+
           node -p "'Packager versions -> Electron: ' + require('./node_modules/electron/package.json').version + ' | electron-builder: ' + require('./node_modules/electron-builder/package.json').version"
 
       - name: Package Desktop Installers (${{ matrix.label }})
@@ -159,6 +175,7 @@ jobs:
               ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
               --publish never
           }
+
           run_builder || (sleep 12 && run_builder)
 
           echo "Built artifacts in release/:"
@@ -177,6 +194,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
     permissions:
       contents: write
 
@@ -184,10 +202,10 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22 LTS
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           package-manager-cache: false
 
       - name: Download Windows Artifact
@@ -231,3 +249,4 @@ jobs:
             release/SHA256SUMS.txt
             release/update-manifest.json
           generate_release_notes: true
+
