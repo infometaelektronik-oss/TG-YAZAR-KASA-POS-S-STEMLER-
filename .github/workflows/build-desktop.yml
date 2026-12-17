@@ -1,4 +1,5 @@
-name: Build & Release Desktop Installers
+
+         name: Build & Release Desktop Installers
 
 on:
   workflow_dispatch:
@@ -84,28 +85,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends fakeroot dpkg squashfs-tools desktop-file-utils rpm
           sudo apt-get install -y --no-install-recommends libfuse2t64 || sudo apt-get install -y --no-install-recommends libfuse2 || true
 
-      - name: Install Dependencies (Cross-Platform Lockfile-Safe)
+      - name: Install Dependencies (Cross-Platform)
         run: |
+          # Başka platformda üretilen lock dosyası native paketleri atlayabiliyor
           install_deps() {
-            local lock_marker="linux-x64"
-            if [ "${{ matrix.platform }}" = "win" ]; then
-              lock_marker="win32-x64"
-            elif [ "${{ matrix.platform }}" = "mac" ]; then
-              lock_marker="darwin-"
-            fi
-
-            if [ -f package-lock.json ] && grep -q "${lock_marker}" package-lock.json; then
-              echo "package-lock.json includes ${lock_marker} bindings; running npm ci..."
-              if npm ci --legacy-peer-deps --no-audit --no-fund; then
-                return 0
-              fi
-              echo "npm ci failed; falling back to npm install..."
-            else
-              echo "Running npm install so native bindings for ${{ matrix.platform }} are resolved..."
-            fi
-            npm install --legacy-peer-deps --no-audit --no-fund
+            rm -rf node_modules package-lock.json
+            npm install --include=optional --legacy-peer-deps --no-audit --no-fund
           }
           install_deps || (sleep 10 && install_deps) || (sleep 20 && install_deps)
+
+      - name: Ensure TypeScript Native Binary
+        run: |
+          TS_VER=$(node -p "require('./node_modules/typescript/package.json').version")
+          TS_PKG=$(node -p "'@typescript/typescript-' + process.platform + '-' + process.arch")
+          echo "TypeScript ${TS_VER} -> ${TS_PKG}"
+          if [ ! -f "node_modules/${TS_PKG}/package.json" ]; then
+            npm install --no-save --include=optional --legacy-peer-deps --no-audit --no-fund "${TS_PKG}@${TS_VER}"
+          fi
+          npx tsc --version
 
       - name: Verify Code & Build Web + Server Bundles
         run: |
@@ -133,7 +130,8 @@ jobs:
           fi
 
           if [ "${{ matrix.platform }}" = "win" ]; then
-            if [ -z "${WIN_CSC_LINK:-}" ] && [ -z "${CSC_LINK:-}" ]; then
+            # Windows yalnızca WIN_CSC_LINK ile imzalanır (CSC_LINK Mac sertifikasıdır)
+            if [ -z "${WIN_CSC_LINK:-}" ]; then
               echo "No Windows signing secret configured; building unsigned installers."
               unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD
               export CSC_IDENTITY_AUTO_DISCOVERY=false
