@@ -19,8 +19,10 @@ import { assistantEventBus } from './services/assistantEventBus';
 import { TgAiAssistantOverlay } from './components/assistant/TgAiAssistantOverlay';
 import { AdminLicenseConsole } from './components/admin/AdminLicenseConsole';
 import { DigitalReceiptView } from './components/pos/DigitalReceiptView';
-import { CustomerDisplayScreen } from './components/pos/CustomerDisplayScreen';
+import { CustomerDisplayScreen, publishCustomerDisplayState } from './components/pos/CustomerDisplayScreen';
 import { AppLang, getStoredLang, setStoredLang } from './shared/i18n';
+import { APP_VERSION } from './shared/appVersion';
+import { DesktopAutoUpdateEvent } from './types/pos';
 import {
   apiFetch,
   apiJson,
@@ -153,11 +155,22 @@ export default function App() {
   }
 
   const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-  if (currentPath === '/customer-display' || currentPath === '/customer-display/') {
+  const currentHash = typeof window !== 'undefined' ? window.location.hash : '';
+  if (
+    currentPath === '/customer-display' ||
+    currentPath === '/customer-display/' ||
+    currentHash === '#/customer-display' ||
+    currentHash === '#customer-display'
+  ) {
     return <CustomerDisplayScreen />;
   }
-  if (currentPath.startsWith('/r/') && currentPath.length > 3) {
-    const token = decodeURIComponent(currentPath.slice(3).split(/[/?#]/)[0] || '');
+  const receiptRaw = currentHash.startsWith('#/r/')
+    ? currentHash.slice(4)
+    : currentPath.startsWith('/r/')
+    ? currentPath.slice(3)
+    : '';
+  if (receiptRaw.length > 0) {
+    const token = decodeURIComponent(receiptRaw.split(/[/?#]/)[0] || '');
     if (token) {
       return <DigitalReceiptView token={token} />;
     }
@@ -253,6 +266,50 @@ export function PosShellApp({
     setQuickToast(msg);
     setTimeout(() => setQuickToast((prev) => (prev === msg ? null : prev)), 2400);
   }, []);
+
+  // Desktop auto-update prompt (never interrupts active cart sale without confirmation)
+  const [autoUpdateEvt, setAutoUpdateEvt] = useState<DesktopAutoUpdateEvent | null>(null);
+  const [autoUpdateDismissed, setAutoUpdateDismissed] = useState(false);
+  const [serverUpdateNotice, setServerUpdateNotice] = useState<{
+    version: string;
+    compatible: boolean;
+    message: string;
+    busy?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = `TG POS Yazar Kasa v ${APP_VERSION}`;
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = window.tgDesktop?.onAutoUpdateEvent?.((evt) => {
+      if (evt.phase === 'available' || evt.phase === 'downloading' || evt.phase === 'downloaded') {
+        setAutoUpdateDismissed(false);
+        setAutoUpdateEvt(evt);
+      } else if (evt.phase === 'error') {
+        setAutoUpdateEvt(evt);
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (businessProfile?.featureFlags?.customerDisplay === false) return;
+    publishCustomerDisplayState({
+      businessName: businessProfile?.businessName || 'TG POS İşletmem',
+      receiptNo: '-',
+      items: [],
+      subtotal: 0,
+      discountTotal: 0,
+      grandTotal: 0,
+      status: 'idle',
+      updatedAt: Date.now(),
+    });
+  }, [businessProfile?.businessName, businessProfile?.featureFlags?.customerDisplay]);
 
   const syncProductsFromServer = useCallback(async () => {
     try {
@@ -601,6 +658,44 @@ export function PosShellApp({
     assistantEventBus.emitEvent({ type: 'screen_changed', nav: activeNav });
   }, [activeNav, showSplash, isBootstrapping, isFullyAuthorized, showFullPageEntrance]);
 
+  // Silent automatic background update check (never exposes update source / GitHub to customers)
+  useEffect(() => {
+    if (showSplash || isBootstrapping || !isFullyAuthorized || showFullPageEntrance) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiFetch('/api/updates/check', { method: 'POST' });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          status?: string;
+          availableUpdate?: {
+            version?: string;
+            compatible?: boolean;
+            compatibilityMessage?: string;
+          } | null;
+        };
+        if (
+          !cancelled &&
+          data?.availableUpdate?.version &&
+          data.status === 'update_available'
+        ) {
+          setAutoUpdateDismissed(false);
+          setServerUpdateNotice({
+            version: String(data.availableUpdate.version),
+            compatible: Boolean(data.availableUpdate.compatible),
+            message: 'TG POS için yeni sürüm yayınlandı. Verileriniz korunarak güncellenir.',
+          });
+        }
+      } catch {
+        // Silent offline fallback
+      }
+    }, 3500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showSplash, isBootstrapping, isFullyAuthorized, showFullPageEntrance]);
+
   const handleAssistantNavigate = useCallback(
     (target: string) => {
       if (!isFullyAuthorized || showFullPageEntrance) return;
@@ -894,18 +989,129 @@ export function PosShellApp({
           </div>
         )}
 
+        {serverUpdateNotice && !autoUpdateDismissed && !autoUpdateEvt && (
+          <div
+            data-testid="silent-update-notification"
+            className="fixed bottom-4 right-4 z-50 max-w-sm bg-[#0b1325] border border-sky-400/70 text-slate-100 rounded-md shadow-2xl p-3 text-xs space-y-2"
+          >
+            <div className="font-extrabold text-sky-300 flex items-center justify-between gap-2">
+              <span>Yeni Güncelleme Yayınlandı (v {serverUpdateNotice.version})</span>
+              <button
+                type="button"
+                onClick={() => setAutoUpdateDismissed(true)}
+                className="text-slate-400 hover:text-white font-bold px-1 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="text-[11px] text-slate-300">
+              {registerMeta.grandTotal > 0
+                ? 'Aktif sepetiniz tamamlandıktan sonra güvenli şekilde güncelleyebilirsiniz.'
+                : serverUpdateNotice.message}
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={Boolean(serverUpdateNotice.busy) || registerMeta.grandTotal > 0}
+                onClick={async () => {
+                  setServerUpdateNotice((prev) => (prev ? { ...prev, busy: true } : prev));
+                  try {
+                    const prepResp = await apiFetch('/api/updates/prepare', { method: 'POST' });
+                    if (prepResp.ok) {
+                      showQuickToast(`v ${serverUpdateNotice.version} indirildi ve kuruluma hazır!`);
+                      setServerUpdateNotice(null);
+                    } else {
+                      setSettingsInitialModule('mod_integrations');
+                      setActiveNav('settings');
+                      setAutoUpdateDismissed(true);
+                    }
+                  } catch {
+                    setSettingsInitialModule('mod_integrations');
+                    setActiveNav('settings');
+                    setAutoUpdateDismissed(true);
+                  }
+                }}
+                className="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+              >
+                {serverUpdateNotice.busy ? 'Hazırlanıyor...' : 'Şimdi Güncelle'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoUpdateDismissed(true)}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] cursor-pointer"
+              >
+                Daha Sonra
+              </button>
+            </div>
+          </div>
+        )}
+
+        {autoUpdateEvt && !autoUpdateDismissed && (autoUpdateEvt.phase === 'available' || autoUpdateEvt.phase === 'downloading' || autoUpdateEvt.phase === 'downloaded') && (
+          <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-[#0b1325] border border-emerald-500/60 text-slate-100 rounded-md shadow-2xl p-3 text-xs space-y-2">
+            <div className="font-extrabold text-emerald-300 flex items-center justify-between gap-2">
+              <span>
+                {autoUpdateEvt.phase === 'downloaded'
+                  ? `Güncelleme Hazır (v ${autoUpdateEvt.version})`
+                  : autoUpdateEvt.phase === 'downloading'
+                  ? `Güncelleme İndiriliyor (%${autoUpdateEvt.percent ?? 0})`
+                  : `Yeni Güncelleme Yayınlandı (v ${autoUpdateEvt.version})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAutoUpdateDismissed(true)}
+                className="text-slate-400 hover:text-white font-bold px-1 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="text-[11px] text-slate-300">
+              {registerMeta.grandTotal > 0
+                ? 'Aktif sepetinizdeki satış devam ediyor; satış tamamlanmadan uygulama kapatılmaz.'
+                : autoUpdateEvt.message}
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              {autoUpdateEvt.phase === 'available' && (
+                <button
+                  type="button"
+                  onClick={() => window.tgDesktop?.updaterDownload?.()}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Şimdi Güncelle
+                </button>
+              )}
+              {autoUpdateEvt.phase === 'downloaded' && (
+                <button
+                  type="button"
+                  disabled={registerMeta.grandTotal > 0}
+                  onClick={() => window.tgDesktop?.updaterInstall?.()}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  {registerMeta.grandTotal > 0 ? 'Önce Satışı Tamamlayın' : 'Kur ve Yeniden Başlat'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAutoUpdateDismissed(true)}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] cursor-pointer"
+              >
+                Daha Sonra
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ZONES 2 (Active Menu Panel) + 3 (Categories) + 4 (Product Showcase) — Direction & Proportions adapt per Sector */}
         <main
           style={{ backgroundColor: activeSectorTheme.workspaceBg }}
           data-sector-architecture={activeSectorUx.architecture}
-          className={`flex-1 min-h-0 flex overflow-hidden p-1.5 gap-1.5 transition-colors duration-300 ${
+          className={`flex-1 min-h-0 flex overflow-hidden p-2 gap-2 transition-colors duration-300 ${
             activeNav === 'pos' && activeSectorUx.catalogFirst ? 'lg:flex-row-reverse' : ''
           }`}
         >
           {/* Register / Left Menu Workspace */}
           <div
             className={`${
-              activeNav === 'settings'
+              activeNav === 'settings' || activeNav === 'product_list'
                 ? 'flex-1 flex'
                 : activeNav === 'pos'
                 ? `${activeSectorUx.registerFlexClass} ${mobileSection === 'catalog' ? 'hidden lg:flex' : 'flex'}`
@@ -941,6 +1147,7 @@ export function PosShellApp({
                 mode={activeNav === 'add_product' ? 'add' : 'list'}
                 products={sectorScopedProducts}
                 onProductsChange={setProducts}
+                onRefreshProducts={syncProductsFromServer}
                 businessProfile={businessProfile}
                 onSwitchMode={(nextMode) =>
                   setActiveNav(nextMode === 'add' ? 'add_product' : 'product_list')
@@ -1019,12 +1226,12 @@ export function PosShellApp({
           {/* ZONES 3 & 4: Persistent Category Strip + Sector Product Showcase */}
           <div
             className={`${
-              activeNav === 'settings'
+              activeNav === 'settings' || activeNav === 'product_list'
                 ? 'hidden'
                 : activeNav === 'pos'
                 ? `${activeSectorUx.catalogFlexClass} ${mobileSection === 'left' ? 'hidden lg:flex' : 'flex'}`
                 : `flex-[54] ${mobileSection === 'left' ? 'hidden lg:flex' : 'flex'}`
-            } min-w-0 h-full overflow-hidden gap-1`}
+            } min-w-0 h-full overflow-hidden gap-2`}
           >
             <PosCatalogPanel
               products={sectorScopedProducts}
@@ -1117,6 +1324,7 @@ export function PosShellApp({
       <TgAiAssistantOverlay
         activeContext={activeNav}
         onNavigate={handleAssistantNavigate}
+        avoidSidebar
       />
     </div>
   );

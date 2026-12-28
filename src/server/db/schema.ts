@@ -974,6 +974,8 @@ export function initializeDatabaseSchema(): void {
     ensureColumn('users', 'license_id', 'TEXT');
 
     ensureColumn('licenses', 'customer_name', 'TEXT');
+    ensureColumn('licenses', 'contact_phone', 'TEXT');
+    ensureColumn('licenses', 'contact_email', 'TEXT');
     ensureColumn('licenses', 'bound_platform', 'TEXT');
     ensureColumn('licenses', 'suspended_reason', 'TEXT');
 
@@ -994,6 +996,10 @@ export function initializeDatabaseSchema(): void {
     ensureColumn('scale_plu_sync_logs', 'transport', "TEXT NOT NULL DEFAULT 'ethernet_tcp'");
     ensureColumn('scale_plu_sync_logs', 'action_type', "TEXT NOT NULL DEFAULT 'sync_plu'");
     ensureColumn('scale_plu_sync_logs', 'bytes_sent', 'INTEGER NOT NULL DEFAULT 0');
+
+    ensureColumn('remote_support_sessions', 'agent_token_hash', 'TEXT');
+    ensureColumn('remote_support_sessions', 'agent_token_enc', 'TEXT');
+    ensureColumn('remote_support_nodes', 'agent_token_hash', 'TEXT');
 
     // Create indexes AFTER ensureColumn guarantees columns exist on older DBs!
     db.exec(`

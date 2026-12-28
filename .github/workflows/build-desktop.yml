@@ -3,6 +3,9 @@ name: Build & Release Desktop Installers
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
 
@@ -30,9 +33,10 @@ jobs:
             os: windows-latest
             platform: win
             artifact_name: app-windows
-            eb_args: "--win --x64"
+            eb_args: "--win dir portable --x64"
             artifact_paths: |
               release/*.exe
+              release/latest*.yml
           - label: macOS
             os: macos-latest
             platform: mac
@@ -40,6 +44,8 @@ jobs:
             eb_args: "--mac --arm64 --x64"
             artifact_paths: |
               release/*.dmg
+              release/*.zip
+              release/latest-mac.yml
           - label: Linux
             os: ubuntu-latest
             platform: linux
@@ -48,16 +54,17 @@ jobs:
             artifact_paths: |
               release/*.AppImage
               release/*.deb
+              release/latest-linux.yml
 
     env:
       NODE_OPTIONS: "--max-old-space-size=4096"
       npm_config_fetch_retries: "5"
       npm_config_fetch_retry_mintimeout: "15000"
       npm_config_fetch_retry_maxtimeout: "60000"
-      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -72,6 +79,21 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
+      - name: Cache npm & electron-builder Downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node22-
+
       - name: Configure Windows Long Paths
         if: matrix.platform == 'win'
         run: |
@@ -81,18 +103,46 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends fakeroot dpkg squashfs-tools desktop-file-utils rpm
+          sudo apt-get install -y --no-install-recommends fakeroot dpkg squashfs-tools desktop-file-utils rpm unzip
           sudo apt-get install -y --no-install-recommends libfuse2t64 || sudo apt-get install -y --no-install-recommends libfuse2 || true
 
-      - name: Install Dependencies
+      - name: Install Dependencies (Platform-Aware Native Binaries)
         run: |
-          install_deps() {
-            rm -rf node_modules package-lock.json
-            npm install --legacy-peer-deps --no-audit --no-fund
-          }
-          install_deps || (sleep 10 && install_deps) || (sleep 20 && install_deps)
+          if [ "${{ matrix.platform }}" = "linux" ] && [ -f package-lock.json ]; then
+            if ! npm ci --no-audit --no-fund --include=optional; then
+              echo "::warning::npm ci failed on Linux; cleaning cache & retrying clean npm ci..."
+              npm cache clean --force || true
+              rm -rf node_modules
+              npm ci --no-audit --no-fund --include=optional
+            fi
+          else
+            # package-lock.json generated on Linux omits win32/darwin native optional binaries
+            # (@typescript/typescript-*, @esbuild/*, @rolldown/binding-*, @tailwindcss/oxide-*, lightningcss-*).
+            echo "::notice::Removing Linux-locked package-lock.json on ${{ matrix.label }} so npm resolves native OS/arch optional binaries."
+            rm -f package-lock.json
+            if ! npm install --no-audit --no-fund --include=optional; then
+              echo "::warning::npm install failed on ${{ matrix.label }}; cleaning cache & retrying..."
+              npm cache clean --force || true
+              rm -rf node_modules
+              npm install --no-audit --no-fund --include=optional
+            fi
+          fi
+          # Guarantee TypeScript 7 native binary matches this exact runner OS/arch (win32-x64, darwin-arm64, darwin-x64, linux-x64).
+          TS_VER=$(node -p "require('./node_modules/typescript/package.json').version")
+          TS_PLAT_PKG="@typescript/typescript-$(node -p "process.platform + '-' + process.arch")"
+          if ! node -e "const fs=require('fs'),path=require('path');process.exit(fs.existsSync(path.join(process.cwd(),'node_modules','${TS_PLAT_PKG}','package.json'))?0:1)"; then
+            echo "::warning::Missing ${TS_PLAT_PKG}@${TS_VER}; installing explicitly..."
+            npm install --no-save --no-audit --no-fund "${TS_PLAT_PKG}@${TS_VER}"
+          fi
+          npx tsc --version
+          npx electron-builder install-app-deps || (sleep 8 && npx electron-builder install-app-deps)
+          node -p "'Runtime versions -> Node: ' + process.version + ' | Electron: ' + require('./node_modules/electron/package.json').version + ' | electron-builder: ' + require('./node_modules/electron-builder/package.json').version + ' | App: ' + require('./package.json').version"
 
-      - name: Verify Code & Build Web + Server Bundles
+      - name: Clean Previous Build Outputs
+        run: |
+          rm -rf dist dist-server build release installer/payload installer/dist
+
+      - name: Verify TypeScript, Tests & Build Bundles
         run: |
           npm run lint
           if [ "${{ matrix.platform }}" = "linux" ]; then
@@ -100,34 +150,32 @@ jobs:
           fi
           npm run build:desktop-bundle
 
-      - name: Install Latest Stable Electron & electron-builder
-        run: |
-          install_eb() {
-            npm install --no-save --legacy-peer-deps --no-audit --no-fund electron@latest electron-builder@latest
-          }
-          install_eb || (sleep 10 && install_eb) || (sleep 20 && install_eb)
-          node -p "'Packager versions -> Electron: ' + require('./node_modules/electron/package.json').version + ' | electron-builder: ' + require('./node_modules/electron-builder/package.json').version"
-
-      - name: Package Desktop Installers (${{ matrix.label }})
+      - name: Package Application (${{ matrix.label }})
         run: |
           EXTRA_ARGS=()
+          APP_VER=$(node -p "require('./package.json').version")
 
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             TAG_VER="${GITHUB_REF_NAME#v}"
+            APP_VER="${TAG_VER}"
             EXTRA_ARGS+=("-c.extraMetadata.version=${TAG_VER}")
           fi
 
           if [ "${{ matrix.platform }}" = "win" ]; then
             if [ -z "${WIN_CSC_LINK:-}" ] && [ -z "${CSC_LINK:-}" ]; then
-              echo "No Windows signing secret configured; building unsigned installers."
+              echo "::notice::No Windows signing secret configured; building unsigned binary (SHA-512 verified updates)."
               unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD
               export CSC_IDENTITY_AUTO_DISCOVERY=false
+              EXTRA_ARGS+=("-c.win.verifyUpdateCodeSignature=false")
+            else
+              export CSC_IDENTITY_AUTO_DISCOVERY=true
+              EXTRA_ARGS+=("-c.win.verifyUpdateCodeSignature=true" "-c.win.signtoolOptions.publisherName=TG Bilişim")
             fi
           fi
 
           if [ "${{ matrix.platform }}" = "mac" ]; then
             if [ -z "${CSC_LINK:-}" ]; then
-              echo "No macOS CSC_LINK secret configured; building unsigned with ad-hoc signature."
+              echo "::notice::No macOS CSC_LINK secret configured; building unsigned with ad-hoc signature."
               unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
               export CSC_IDENTITY_AUTO_DISCOVERY=false
               EXTRA_ARGS+=("-c.mac.hardenedRuntime=false")
@@ -137,17 +185,60 @@ jobs:
             fi
           fi
 
-          run_builder() {
-            npx electron-builder \
-              --config electron-builder.yml \
-              ${{ matrix.eb_args }} \
-              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
-              --publish never
-          }
-          run_builder || (sleep 12 && run_builder)
+          npx electron-builder \
+            --config electron-builder.yml \
+            ${{ matrix.eb_args }} \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
+            --publish never
 
-          echo "Built artifacts in release/:"
-          ls -lh release/
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            chmod +x release/*.AppImage || true
+          fi
+
+      - name: Build Custom TGTV Windows Installer Setup
+        if: matrix.platform == 'win'
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const resDir = path.join("release", "win-unpacked", "resources");
+            if (fs.existsSync(resDir)) {
+              const ownerRepo = (process.env.GITHUB_REPOSITORY || "infometaelektronik-oss/TG-YAZAR-KASA-POS-S-STEMLER-").split("/");
+              const lines = [
+                "provider: github",
+                "owner: " + (ownerRepo[0] || "infometaelektronik-oss"),
+                "repo: " + (ownerRepo[1] || "TG-YAZAR-KASA-POS-S-STEMLER-"),
+                "updaterCacheDirName: tg-pos-yazar-kasa-updater"
+              ];
+              if (process.env.WIN_CSC_LINK || process.env.CSC_LINK) {
+                lines.push("publisherName: TG Bilişim");
+              }
+              fs.writeFileSync(path.join(resDir, "app-update.yml"), lines.join("\n") + "\n", "utf8");
+              console.log("Wrote release/win-unpacked/resources/app-update.yml");
+            }
+          '
+          mkdir -p installer/payload
+          powershell.exe -NoProfile -NonInteractive -Command "Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath 'installer/payload/app-win-x64.zip' -Force"
+          export CSC_IDENTITY_AUTO_DISCOVERY=false
+          if [ -n "${WIN_CSC_LINK:-}" ] || [ -n "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+          fi
+          npx electron-builder --config installer/installer-builder.yml --win portable --x64 --publish never
+          node scripts/finalize-windows-installer.mjs
+
+      - name: Summarize Build Artifacts & Diagnostics
+        if: always()
+        run: |
+          echo "### ${{ matrix.label }} Derleme Özeti" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Node: \`$(node -v)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Sürüm: \`$(node -p "require('./package.json').version")\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -d release ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            ls -lh release/ >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Hata: release klasörü oluşturulamadı." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload Platform Artifact (${{ matrix.artifact_name }})
         uses: actions/upload-artifact@v7
@@ -156,67 +247,9 @@ jobs:
           path: ${{ matrix.artifact_paths }}
           if-no-files-found: error
 
-  android:
-    name: Android (APK)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          package-manager-cache: false
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Install Dependencies
-        run: |
-          rm -rf node_modules package-lock.json
-          npm install --legacy-peer-deps --no-audit --no-fund
-          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
-
-      - name: Build Web App
-        run: npm run build
-
-      - name: Prepare Capacitor Android Project
-        run: |
-          if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
-            npx cap init "TG POS Yazar Kasa" com.tgbilisim.pos --web-dir=dist
-          fi
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-          npx cap sync android
-
-      - name: Build Debug APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Rename APK
-        run: |
-          mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/TG-POS-Yazar-Kasa-android.apk
-
-      - name: Upload Android Artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: app-android
-          path: release/*.apk
-          if-no-files-found: error
-
   release:
     name: Publish GitHub Release
-    needs: [build, android]
+    needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -232,6 +265,24 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+
+      - name: Clean Conflicting / Legacy Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          echo "Checking GitHub Releases on ${GITHUB_REPO} before publishing ${CURRENT_TAG}..."
+          EXISTING=$(gh release list --repo "${GITHUB_REPO}" --limit 50 --json tagName -q '.[].tagName' || true)
+          for tag in $EXISTING; do
+            if [ "${tag}" = "${CURRENT_TAG}" ]; then
+              echo "Removing conflicting existing release for ${tag} (preserving git tag)..."
+              gh release delete "${tag}" --repo "${GITHUB_REPO}" --yes || true
+            elif [ "${tag}" != "v1.0.0" ]; then
+              echo "Removing old/legacy release and tag: ${tag}"
+              gh release delete "${tag}" --repo "${GITHUB_REPO}" --yes --cleanup-tag || gh release delete "${tag}" --repo "${GITHUB_REPO}" --yes || true
+            fi
+          done
 
       - name: Download Windows Artifact
         uses: actions/download-artifact@v8
@@ -251,18 +302,13 @@ jobs:
           name: app-linux
           path: release
 
-      - name: Download Android Artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: app-android
-          path: release
-
       - name: Generate Checksums & Update Manifest
         env:
           TG_POS_GITHUB_REPO: ${{ github.repository }}
           TG_POS_APP_VERSION: ${{ github.ref_name }}
           TG_POS_UPDATE_PRIVATE_KEY_PEM: ${{ secrets.TG_POS_UPDATE_PRIVATE_KEY_PEM }}
         run: |
+          chmod +x release/*.AppImage || true
           node scripts/generate-release-manifest.mjs
           ls -lh release/
           cat release/SHA256SUMS.txt
@@ -275,9 +321,10 @@ jobs:
           files: |
             release/*.exe
             release/*.dmg
+            release/*.zip
             release/*.AppImage
             release/*.deb
-            release/*.apk
+            release/latest*.yml
             release/SHA256SUMS.txt
             release/update-manifest.json
           generate_release_notes: true

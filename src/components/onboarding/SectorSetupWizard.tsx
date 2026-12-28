@@ -1097,11 +1097,11 @@ export const SectorSetupWizard: React.FC<SectorSetupWizardProps> = ({
                       <span>İzole İşletme Veritabanı Hazırlandı</span>
                     </div>
                     <p className="text-emerald-900">
-                      Aşağıdaki Kiracı Kodunu sonraki oturum açılışlarında kullanabilirsiniz:
+                      İşletmeniz başarıyla hazırlandı. Giriş yaparken işletme adınızı veya aşağıdaki işletme kodunu kullanabilirsiniz:
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="p-2.5 bg-white border border-emerald-300 rounded-sm">
-                        <div className="text-[10px] font-bold text-slate-500 uppercase">Kiracı / İşletme Kodu</div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">İşletme Kodu</div>
                         <div className="font-mono font-black text-sm text-slate-900 select-all">
                           {provisionedTenantResult.tenantId}
                         </div>

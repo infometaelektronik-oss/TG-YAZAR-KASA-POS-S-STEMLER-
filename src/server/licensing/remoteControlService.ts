@@ -6,7 +6,10 @@ import { createEncryptedDatabaseBackup } from '../db/backup.ts';
 import { writeAuditLog } from '../auth/authMiddleware.ts';
 import { getActiveSectorSqlFilter, getBusinessProfile, updateBusinessProfile } from '../pos/businessService.ts';
 import { diagnoseSystemCompatibility } from '../desktop/systemDiagnostics.ts';
+import { getInstalledAppVersion } from '../desktop/updateManager.ts';
 import { checkForUpdates } from '../desktop/updateManager.ts';
+import { safeFetchNoSsrf, validateScraperSourceUrl } from '../scraper/security.ts';
+import { decryptForTenant, encryptForTenant } from '../security/cryptoEngine.ts';
 import { getMachineFingerprint } from './licenseService.ts';
 import type { DatabaseSync } from '../db/sqliteAdapter.ts';
 
@@ -17,7 +20,11 @@ export type RemoteRepairCommandType =
   | 'clear_login_lockouts'
   | 'update_feature_flags'
   | 'check_software_update'
-  | 'send_support_notice';
+  | 'send_support_notice'
+  | 'diagnose_and_reset_hardware'
+  | 'update_sector_config'
+  | 'sync_catalog_and_prices'
+  | 'trigger_remote_update';
 
 export interface RemoteSupportDiagnostics {
   collectedAt: number;
@@ -84,13 +91,36 @@ function readLinuxDistroSafe(): string {
   return `${os.type()} ${os.release()}`;
 }
 
-export function getControlServerUrlSetting(db: DatabaseSync = getDb()): string {
+export function hashRemoteAgentToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+}
+
+export function verifyRemoteAgentToken(rawToken: string, expectedHash: string | null | undefined): boolean {
+  if (!rawToken || !expectedHash || typeof expectedHash !== 'string') return false;
+  const provided = hashRemoteAgentToken(rawToken);
+  const a = Buffer.from(provided, 'hex');
+  const b = Buffer.from(expectedHash, 'hex');
+  return a.length === 32 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function controlServerSettingKey(businessId = 'biz-default'): string {
+  return `remote_control_server_url:${businessId}`;
+}
+
+export function getControlServerUrlSetting(db: DatabaseSync = getDb(), businessId = 'biz-default'): string {
   try {
-    const row = db
+    const scopedRow = db
+      .prepare('SELECT value_json FROM automation_settings WHERE key = ?')
+      .get(controlServerSettingKey(businessId)) as { value_json: string } | undefined;
+    if (scopedRow?.value_json) {
+      const parsed = JSON.parse(scopedRow.value_json);
+      if (typeof parsed === 'string' && parsed.trim()) return parsed.trim().replace(/\/+$/, '');
+    }
+    const legacyRow = db
       .prepare("SELECT value_json FROM automation_settings WHERE key = 'remote_control_server_url'")
       .get() as { value_json: string } | undefined;
-    if (row?.value_json) {
-      const parsed = JSON.parse(row.value_json);
+    if (legacyRow?.value_json) {
+      const parsed = JSON.parse(legacyRow.value_json);
       if (typeof parsed === 'string' && parsed.trim()) return parsed.trim().replace(/\/+$/, '');
     }
   } catch {
@@ -100,17 +130,32 @@ export function getControlServerUrlSetting(db: DatabaseSync = getDb()): string {
   return envUrl ? envUrl.replace(/\/+$/, '') : '';
 }
 
-export function setControlServerUrlSetting(url: string, db: DatabaseSync = getDb()): string {
+export function setControlServerUrlSetting(url: string, db: DatabaseSync = getDb(), businessId = 'biz-default'): string {
   const clean = String(url || '').trim().replace(/\/+$/, '');
-  if (clean && !/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/.test(clean)) {
-    throw new Error('Geçersiz merkezi kontrol sunucusu URL formatı (http:// veya https:// ile başlamalıdır).');
+  if (clean && !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/.test(clean)) {
+    throw new Error('Geçersiz merkezi kontrol sunucusu URL formatı (güvenlik gereği https:// ile başlamalıdır).');
   }
   db.prepare(
     `INSERT INTO automation_settings (key, value_json, updated_at)
-     VALUES ('remote_control_server_url', ?, ?)
+     VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
-  ).run(JSON.stringify(clean), Date.now());
+  ).run(controlServerSettingKey(businessId), JSON.stringify(clean), Date.now());
   return clean;
+}
+
+export async function validateAndSetControlServerUrlSetting(
+  url: string,
+  db: DatabaseSync = getDb(),
+  businessId = 'biz-default'
+): Promise<string> {
+  const clean = String(url || '').trim().replace(/\/+$/, '');
+  if (clean) {
+    const check = await validateScraperSourceUrl(clean);
+    if (!check.safe || check.isBuiltinFeed) {
+      throw new Error(check.error || 'Merkezi kontrol sunucusu URL adresi güvenlik doğrulamasından geçemedi.');
+    }
+  }
+  return setControlServerUrlSetting(clean, db, businessId);
 }
 
 export function getLatestSupportNotice(businessId: string, db: DatabaseSync = getDb()): {
@@ -195,7 +240,7 @@ export async function collectLocalSupportDiagnostics(
       platform: compat?.os.platform || process.platform,
       arch: compat?.cpu.rawArch || process.arch,
       distroName: compat?.os.distroName || readLinuxDistroSafe(),
-      appVersion: process.env.TG_POS_APP_VERSION || '1.0.0',
+      appVersion: getInstalledAppVersion(),
       runtimeStrategy: compat?.recommendation.strategy || 'plan_c_portable_kiosk',
       memoryFreeMb: compat?.memory.freeMb ?? Math.round(os.freemem() / (1024 * 1024)),
       memoryTotalMb: compat?.memory.totalMb ?? Math.round(os.totalmem() / (1024 * 1024)),
@@ -373,6 +418,93 @@ export async function executeRemoteRepairAction(options: {
       break;
     }
 
+    case 'diagnose_and_reset_hardware': {
+      let compatSummary: Record<string, any> = {};
+      try {
+        const diag = await diagnoseSystemCompatibility(undefined, { skipHardwareProbe: false });
+        compatSummary = {
+          os: diag.os?.name,
+          arch: diag.cpu?.normalizedArch,
+          writable: diag.disk?.writable,
+          warnings: diag.libraries?.warnings || [],
+          missingDependencies: diag.libraries?.missingDependencies || [],
+        };
+      } catch {
+        compatSummary = { note: 'Donanım sistem taraması kısmi tamamlandı.' };
+      }
+      const hwRes = db
+        .prepare("UPDATE hardware_devices SET connection_status = 'driver_ready', updated_at = ? WHERE business_id = ?")
+        .run(now, options.businessId);
+      const scaleRes = db
+        .prepare("UPDATE scale_plu_profiles SET last_status = 'idle', last_error = NULL, updated_at = ? WHERE business_id = ?")
+        .run(now, options.businessId);
+      result = {
+        resetHardwareDevices: Number(hwRes.changes || 0),
+        resetScaleProfiles: Number(scaleRes.changes || 0),
+        systemDiagnostics: compatSummary,
+        message: 'Donanım ve terazi durumları teşhis edilip sıfırlandı.',
+      };
+      break;
+    }
+
+    case 'update_sector_config': {
+      const patch: Record<string, any> = {};
+      if (typeof options.payload?.primarySector === 'string' && options.payload.primarySector.trim()) {
+        patch.primarySector = options.payload.primarySector.trim();
+      }
+      if (Array.isArray(options.payload?.secondarySectors)) {
+        patch.secondarySectors = options.payload.secondarySectors.filter((s: unknown) => typeof s === 'string');
+      }
+      if (typeof options.payload?.hybridMode === 'boolean') {
+        patch.hybridMode = options.payload.hybridMode;
+      }
+      if (Array.isArray(options.payload?.enabledModules)) {
+        patch.enabledModules = options.payload.enabledModules.filter((m: unknown) => typeof m === 'string');
+      }
+      if (Array.isArray(options.payload?.hiddenMenus)) {
+        patch.hiddenMenus = options.payload.hiddenMenus.filter((m: unknown) => typeof m === 'string');
+      }
+      const updated = updateBusinessProfile(options.businessId, patch);
+      result = {
+        primarySector: updated.primarySector,
+        secondarySectors: updated.secondarySectors,
+        hybridMode: updated.hybridMode,
+        message: 'İşletme sektör ve menü yapılandırması uzaktan güncellendi.',
+      };
+      break;
+    }
+
+    case 'sync_catalog_and_prices': {
+      const countRow = db
+        .prepare("SELECT COUNT(*) as c FROM products WHERE business_id = ? AND status = 'active'")
+        .get(options.businessId) as { c: number };
+      const clearedJobs = db
+        .prepare("UPDATE scraper_jobs SET status = 'failed', finished_at = ? WHERE business_id = ? AND status = 'running'")
+        .run(now, options.businessId);
+      result = {
+        activeProducts: Number(countRow?.c || 0),
+        clearedStuckJobs: Number(clearedJobs.changes || 0),
+        syncedAt: now,
+        message: 'Katalog önbelleği doğrulandı ve askıda kalan fiyat senkron işleri temizlendi.',
+      };
+      break;
+    }
+
+    case 'trigger_remote_update': {
+      const upd = await checkForUpdates();
+      result = {
+        currentVersion: upd.currentVersion,
+        latestVersion: upd.availableUpdate?.version || upd.currentVersion,
+        updateAvailable: Boolean(upd.availableUpdate),
+        compatible: Boolean(upd.availableUpdate?.compatible),
+        status: upd.status,
+        message: upd.availableUpdate
+          ? `v ${upd.availableUpdate.version} sürümü algılandı ve müşteri bildirimine düşürüldü.`
+          : 'Müşteri sistemi zaten güncel.',
+      };
+      break;
+    }
+
     default:
       return { ok: false, status: 400, error: 'Desteklenmeyen uzaktan onarım komutu.' };
   }
@@ -403,6 +535,7 @@ export function upsertRemoteAgentNode(
     runtimeStrategy?: string;
     scope: string;
     expiresAt: number;
+    agentToken?: string;
     diagnostics: RemoteSupportDiagnostics | Record<string, any>;
     completedCommands?: Array<{ id: string; status: 'completed' | 'failed' | 'rejected'; result?: any; error?: string }>;
   },
@@ -410,13 +543,14 @@ export function upsertRemoteAgentNode(
 ) {
   const now = Date.now();
   const code = input.sessionCode.trim().toUpperCase();
+  const tokenHash = input.agentToken ? hashRemoteAgentToken(input.agentToken) : null;
 
   db.prepare(
     `INSERT INTO remote_support_nodes (
       session_code, business_id, license_key_hint, customer_name, business_name, machine_fingerprint,
       os_platform, os_arch, distro_name, app_version, runtime_strategy, scope, status, expires_at,
-      diagnostics_json, last_heartbeat_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+      diagnostics_json, agent_token_hash, last_heartbeat_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
     ON CONFLICT(session_code) DO UPDATE SET
       business_id = excluded.business_id,
       license_key_hint = COALESCE(excluded.license_key_hint, remote_support_nodes.license_key_hint),
@@ -432,6 +566,7 @@ export function upsertRemoteAgentNode(
       status = CASE WHEN remote_support_nodes.status = 'revoked' THEN 'revoked' ELSE 'active' END,
       expires_at = excluded.expires_at,
       diagnostics_json = excluded.diagnostics_json,
+      agent_token_hash = COALESCE(remote_support_nodes.agent_token_hash, excluded.agent_token_hash),
       last_heartbeat_at = excluded.last_heartbeat_at`
   ).run(
     code,
@@ -448,6 +583,7 @@ export function upsertRemoteAgentNode(
     input.scope === 'full_assisted' ? 'full_assisted' : 'read_diagnostics',
     input.expiresAt,
     JSON.stringify(input.diagnostics || {}),
+    tokenHash,
     now,
     now
   );
@@ -536,7 +672,7 @@ export function listActiveAdminRemoteSessions(db: DatabaseSync = getDb()) {
       osPlatform: r.os_platform || 'unknown',
       osArch: r.os_arch || 'unknown',
       distroName: r.distro_name || r.os_platform || 'Bilinmiyor',
-      appVersion: r.app_version || '1.0.0',
+      appVersion: r.app_version || getInstalledAppVersion(),
       runtimeStrategy: r.runtime_strategy || 'plan_c_portable_kiosk',
       scope: r.scope,
       expiresAt: Number(r.expires_at),
@@ -556,7 +692,7 @@ export function listActiveAdminRemoteSessions(db: DatabaseSync = getDb()) {
         osPlatform: process.platform,
         osArch: process.arch,
         distroName: readLinuxDistroSafe(),
-        appVersion: process.env.TG_POS_APP_VERSION || '1.0.0',
+        appVersion: getInstalledAppVersion(),
         runtimeStrategy: 'local_server',
         scope: l.scope,
         expiresAt: Number(l.expires_at),
@@ -714,8 +850,6 @@ let syncInFlight = false;
 
 export async function runCustomerSupportOutboundSyncOnce(db: DatabaseSync = getDb()): Promise<void> {
   if (syncInFlight) return;
-  const controlUrl = getControlServerUrlSetting(db);
-  if (!controlUrl) return;
 
   const now = Date.now();
   const activeSess = db
@@ -723,14 +857,32 @@ export async function runCustomerSupportOutboundSyncOnce(db: DatabaseSync = getD
     .get(now) as any;
   if (!activeSess) return;
 
+  const controlUrl = getControlServerUrlSetting(db, activeSess.business_id || 'biz-default');
+  if (!controlUrl) return;
+
+  let rawAgentToken = '';
+  if (activeSess.agent_token_enc) {
+    try {
+      rawAgentToken = decryptForTenant(activeSess.agent_token_enc, activeSess.business_id || 'biz-default');
+    } catch {
+      rawAgentToken = '';
+    }
+  }
+  if (!rawAgentToken) return;
+
   syncInFlight = true;
   try {
     const diagnostics = await collectLocalSupportDiagnostics(activeSess.business_id, db);
     const completedBatch = pendingCompletedResults.splice(0, pendingCompletedResults.length);
+    const sharedKey = process.env.TG_POS_REMOTE_AGENT_KEY?.trim();
 
-    const res = await fetch(`${controlUrl}/api/remote-agent/sync`, {
+    const res = await safeFetchNoSsrf(`${controlUrl}/api/remote-agent/sync`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-TG-Agent-Token': rawAgentToken,
+        ...(sharedKey ? { 'X-TG-Agent-Key': sharedKey } : {}),
+      },
       body: JSON.stringify({
         sessionCode: activeSess.session_code,
         businessId: activeSess.business_id,

@@ -147,14 +147,14 @@ export const PosSidebar: React.FC<PosSidebarProps> = ({
           background: sectorTheme.railBg,
           borderColor: sectorTheme.railBorder,
         }}
-        className="hidden md:flex flex-col justify-between w-[88px] lg:w-[96px] border-r flex-shrink-0 select-none z-20"
+        className="hidden md:flex flex-col justify-between w-[92px] lg:w-[100px] border-r flex-shrink-0 select-none z-20"
       >
         <div
           style={{
             backgroundColor: sectorTheme.railHeaderBg,
             borderColor: 'rgba(255,255,255,0.1)',
           }}
-          className="py-2 px-1.5 border-b flex flex-col items-center justify-center gap-0.5 flex-shrink-0"
+          className="py-2.5 px-1.5 border-b flex flex-col items-center justify-center gap-0.5 flex-shrink-0"
         >
           <img
             src="/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png"
@@ -169,7 +169,7 @@ export const PosSidebar: React.FC<PosSidebarProps> = ({
           </span>
         </div>
 
-        <div className="flex flex-col flex-1 overflow-y-auto scrollbar-none p-1 gap-1">
+        <div className="flex flex-col flex-1 overflow-y-auto scrollbar-none p-1.5 gap-1.5">
           {navItems.map((item) => {
             const isActive = activeNav === item.key;
             const tone = sectorTheme.navGlass[item.key] || sectorTheme.navGlass.pos;

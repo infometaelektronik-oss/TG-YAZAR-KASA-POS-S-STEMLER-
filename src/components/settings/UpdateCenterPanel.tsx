@@ -10,6 +10,7 @@ import {
   runCleanReinstall,
   setUpdateChannel,
 } from '../../services/apiClient';
+import { APP_VERSION } from '../../shared/appVersion';
 import {
   AlertTriangle,
   Cpu,
@@ -106,6 +107,9 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({ onStatus }
     setBusyAction('check');
     setDeferredUntilLater(false);
     try {
+      if (desktopBridge?.updaterCheck) {
+        await desktopBridge.updaterCheck().catch(() => null);
+      }
       const next = await checkForUpdates();
       setUpdateState(next);
       const h = await getUpdateHistory().catch(() => []);
@@ -214,7 +218,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({ onStatus }
             <span>TG POS Güncelleme &amp; Platform Uyumluluk Merkezi</span>
           </div>
           <div className="text-[11px] text-slate-300 mt-0.5">
-            GitHub Releases Merkezi Dağıtım • Tüm müşteri kayıtları %100 yerel SQLite üzerinde saklanır (Bulut DB Yok).
+            TG POS Otomatik Güncelleme Servisi • Tüm müşteri kayıtları %100 yerel SQLite üzerinde saklanır (Bulut DB Yok).
           </div>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -342,7 +346,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({ onStatus }
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1">
             <div>
               <div className="text-[10px] font-bold text-slate-500">MEVCUT SÜRÜM</div>
-              <div className="font-mono font-black text-sm text-slate-900">v{updateState?.currentVersion || '1.0.0'}</div>
+              <div className="font-mono font-black text-sm text-slate-900">v{updateState?.currentVersion || APP_VERSION}</div>
             </div>
             <div>
               <div className="text-[10px] font-bold text-slate-500">YENİ SÜRÜM</div>
@@ -548,7 +552,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({ onStatus }
         <div className="bg-white border border-slate-400 rounded-sm p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-black text-slate-900">
-              Sürüm Notları ({updateState?.availableUpdate ? `v${updateState.availableUpdate.version}` : `v${updateState?.currentVersion || '1.0.0'}`})
+              Sürüm Notları ({updateState?.availableUpdate ? `v${updateState.availableUpdate.version}` : `v${updateState?.currentVersion || APP_VERSION}`})
             </span>
             <button
               type="button"
@@ -581,7 +585,7 @@ export const UpdateCenterPanel: React.FC<UpdateCenterPanelProps> = ({ onStatus }
             </div>
           ) : (
             <div className="text-[11px] text-slate-600">
-              Mevcut kurulu sürüm (v{updateState?.currentVersion || '1.0.0'}): 22 sektörlü yerel SQLite masaüstü altyapısı, çapraz platform donanım tanıma ve Ed25519 imzalı güncelleme motoru aktif.
+              Mevcut kurulu sürüm (v{updateState?.currentVersion || APP_VERSION}): 22 sektörlü yerel SQLite masaüstü altyapısı, çapraz platform donanım tanıma ve Ed25519 imzalı güncelleme motoru aktif.
             </div>
           )}
         </div>

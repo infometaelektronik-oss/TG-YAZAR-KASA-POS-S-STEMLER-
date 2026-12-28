@@ -373,10 +373,24 @@ export function listSalesFromDb(businessId = 'biz-default', limit = 250): Sale[]
 }
 
 export function saveZReportToDb(businessId: string, report: ZReport): void {
-  getDb()
-    .prepare(
-      `INSERT OR REPLACE INTO z_reports (id, business_id, report_number, start_time, end_time, payload_json, cashier, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  const db = getDb();
+  const owner = db
+    .prepare('SELECT business_id FROM z_reports WHERE id = ?')
+    .get(report.id) as { business_id: string } | undefined;
+  if (owner && owner.business_id !== businessId) {
+    throw new Error('Bu Z-Raporu kimliği başka bir işletmeye ait.');
+  }
+  db.prepare(
+      `INSERT INTO z_reports (id, business_id, report_number, start_time, end_time, payload_json, cashier, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         report_number = excluded.report_number,
+         start_time = excluded.start_time,
+         end_time = excluded.end_time,
+         payload_json = excluded.payload_json,
+         cashier = excluded.cashier,
+         created_at = excluded.created_at
+       WHERE z_reports.business_id = excluded.business_id`
     )
     .run(
       report.id,

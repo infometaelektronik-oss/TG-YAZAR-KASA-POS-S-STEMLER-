@@ -113,14 +113,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               <div>
                 <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1">
                   <Building2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>İşletme / Kiracı Kodu (Opsiyonel):</span>
+                  <span>İşletme Adı (Opsiyonel):</span>
                 </label>
                 <input
                   type="text"
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
-                  placeholder="Boş bırakın (Ana Mağaza) veya ten_..."
-                  className="w-full py-1.5 px-2.5 rounded border border-slate-300 font-mono text-[11px] bg-slate-50"
+                  placeholder="Örn: Yılmaz Market (boş bırakabilirsiniz)"
+                  className="w-full py-1.5 px-2.5 rounded border border-slate-300 text-[11px] bg-slate-50"
                 />
               </div>
 

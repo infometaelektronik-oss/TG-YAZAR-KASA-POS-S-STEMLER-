@@ -592,6 +592,8 @@ class HardwareManager {
   }): Promise<{
     ok: boolean;
     aiEngineUsed: 'gemini' | 'deterministic_planner';
+    aiModelUsed?: string;
+    aiWarning?: string;
     summary: string;
     osPlatform: string;
     hostPortsCount: number;
@@ -610,7 +612,7 @@ class HardwareManager {
       body: JSON.stringify({
         browserDevices,
         lanTargets: options?.lanTargets || [],
-        includeSectorBaselineIfEmpty: options?.includeSectorBaselineIfEmpty ?? true,
+        includeSectorBaselineIfEmpty: options?.includeSectorBaselineIfEmpty === true,
       }),
     });
     const data = await resp.json().catch(() => ({}));

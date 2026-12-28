@@ -99,13 +99,65 @@ function findKioskBrowser() {
   return null;
 }
 
+function detectSecondaryDisplayBounds() {
+  try {
+    if (process.platform === 'win32') {
+      const psOut = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1 | ForEach-Object { "$($_.Bounds.X),$($_.Bounds.Y),$($_.Bounds.Width),$($_.Bounds.Height)" }',
+        ],
+        { encoding: 'utf8', timeout: 1500 }
+      ).trim();
+      const parts = psOut.split(',').map((n) => Number(n.trim()));
+      if (parts.length === 4 && parts.every(Number.isFinite)) {
+        return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+      }
+    } else if (process.platform === 'linux') {
+      const xrandrOut = execFileSync('xrandr', ['--listmonitors'], { encoding: 'utf8', timeout: 1200 });
+      const lines = xrandrOut.split('\n').slice(1).filter(Boolean);
+      for (const line of lines) {
+        if (line.includes('*')) continue;
+        const m = line.match(/(\d+)\/\d+x(\d+)\/\d+\+(-?\d+)\+(-?\d+)/);
+        if (m) {
+          return { x: Number(m[3]), y: Number(m[4]), width: Number(m[1]), height: Number(m[2]) };
+        }
+      }
+    }
+  } catch {
+    // non-fatal when display query unavailable
+  }
+  return null;
+}
+
 function openBrowserKiosk(url) {
   const browser = findKioskBrowser();
   if (browser) {
+    const secondary = detectSecondaryDisplayBounds();
+    if (secondary) {
+      try {
+        const customerProfileDir = path.join(resolveUserDataDir(), 'kiosk-customer-profile');
+        const customerArgs = [
+          `--app=${url}/customer-display`,
+          '--new-window',
+          '--no-first-run',
+          `--user-data-dir=${customerProfileDir}`,
+          `--window-position=${secondary.x},${secondary.y}`,
+          `--window-size=${secondary.width},${secondary.height}`,
+          '--start-fullscreen',
+        ];
+        spawn(browser, customerArgs, { detached: true, stdio: 'ignore' }).unref();
+      } catch {
+        // non-fatal
+      }
+    }
+
     const args = [`--app=${url}`, '--new-window', '--no-first-run'];
     const proc = spawn(browser, args, { detached: true, stdio: 'ignore' });
     proc.unref();
-    return { launched: true, mode: 'app_kiosk', browser };
+    return { launched: true, mode: 'app_kiosk', browser, dualScreen: Boolean(secondary) };
   }
 
   // Fallback to default OS URL opener

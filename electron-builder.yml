@@ -1,6 +1,6 @@
 appId: com.tgpos.yazarkasa
-productName: TG Yazar Kasa POS
-copyright: Copyright © 2026 Meta Elektronik
+productName: TG POS Yazar Kasa
+copyright: Copyright © 2026 TG Bilişim
 directories:
   output: release
   buildResources: build
@@ -9,21 +9,32 @@ files:
   - dist-server/server.cjs
   - public/assets/**/*
   - build/icon.png
+  - build/icon.ico
   - electron/main.cjs
   - electron/preload.cjs
   - electron/kiosk-launcher.cjs
+  - electron/boot-splash.html
+  - electron/error-screen.html
   - package.json
 asar: true
-npmRebuild: false
+npmRebuild: true
 asarUnpack:
   - "**/*.node"
   - "dist/**/*"
   - "dist-server/**/*"
   - "public/assets/**/*"
   - "build/icon.png"
+  - "build/icon.ico"
+generateUpdatesFilesForAllChannels: true
+publish:
+  - provider: github
+    owner: infometaelektronik-oss
+    repo: TG-YAZAR-KASA-POS-S-STEMLER-
 afterPack: scripts/mac-adhoc-sign.cjs
 win:
-  icon: build/icon.png
+  icon: build/icon.ico
+  verifyUpdateCodeSignature: false
+  requestedExecutionLevel: asInvoker
   target:
     - target: nsis
       arch:
@@ -52,11 +63,15 @@ mac:
       arch:
         - arm64
         - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
   artifactName: "TG-POS-${version}-mac-${arch}.${ext}"
 linux:
   icon: build/icon.png
-  executableName: tg-yazarkasa-pos
-  maintainer: Meta Elektronik <info.metaelektronik@gmail.com>
+  executableName: tg-pos-yazar-kasa
+  maintainer: TG Bilişim <info.metaelektronik@gmail.com>
   category: Office
   target:
     - target: AppImage

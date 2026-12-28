@@ -1,4 +1,4 @@
-import { ScaleProtocol } from '../types/pos';
+import type { ScaleProtocol } from '../types/pos';
 
 export interface ParsedScaleFrame {
   weight: number; // In kilograms

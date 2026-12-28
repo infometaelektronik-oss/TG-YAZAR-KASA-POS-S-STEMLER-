@@ -253,6 +253,13 @@ export const USB_VENDOR_MAP: UsbVendorDescriptor[] = [
   { vid: '040b', vendorName: 'Weltrend / MagTek', chipsetOrBrand: 'MSR Manyetik Şeritli Kart Okuyucu', likelyCategories: ['rfid_msr'], suggestedBaudRate: 9600 },
   { vid: '0525', vendorName: 'Netchip USB Gadget', chipsetOrBrand: 'Android POS / iMin / Telpo USB CDC', likelyCategories: ['okc_pos', 'printer'], suggestedBaudRate: 115200 },
   { vid: '2341', vendorName: 'POS Denetleyici', chipsetOrBrand: 'Kasa Çekmecesi / Seri Terazi Kontrolcüsü', likelyCategories: ['scale', 'drawer', 'vfd'], suggestedBaudRate: 9600 },
+  // USB 2nd Screen / Customer Display Graphic Bridge Vendors
+  { vid: '17e9', vendorName: 'DisplayLink', chipsetOrBrand: 'DL-1x5 / DL-3xxx / DL-6xxx USB 2. Ekran Köprüsü', likelyCategories: ['vfd'] },
+  { vid: '090c', vendorName: 'Silicon Motion', chipsetOrBrand: 'SM750 / SM768 USB Grafik İkinci Ekran', likelyCategories: ['vfd'] },
+  { vid: '1d5c', vendorName: 'Fresco Logic', chipsetOrBrand: 'FL2000 USB-VGA / HDMI 2. Ekran Adaptörü', likelyCategories: ['vfd'] },
+  { vid: '0711', vendorName: 'MCT (Trigger)', chipsetOrBrand: 'Trigger T6 / USB 2.0-3.0 Ekran Köprüsü', likelyCategories: ['vfd'] },
+  { vid: '345f', vendorName: 'MacroSilicon', chipsetOrBrand: 'MS912x USB-HDMI İkinci Ekran Adaptörü', likelyCategories: ['vfd'] },
+  { vid: '534d', vendorName: 'MacroSilicon', chipsetOrBrand: 'MS2109 / USB Display Bridge', likelyCategories: ['vfd'] },
 ];
 
 export const MARKET_HARDWARE_CATALOG: MarketHardwareModel[] = [
@@ -1598,6 +1605,106 @@ export const MARKET_HARDWARE_CATALOG: MarketHardwareModel[] = [
     driverVersion: '2.0.0',
     notes: 'Kafe, restoran ve pastanelerde satış tamamlandığında sipariş fişini anında mutfak ekranına düşürür.',
   },
+  // =========================================================================
+  // USB 2. EKRAN / MÜŞTERİ MONİTÖRÜ MODÜLÜ VE SÜRÜCÜ PAKETLERİ
+  // =========================================================================
+  {
+    id: 'usb-display-displaylink',
+    category: 'vfd',
+    brand: 'DisplayLink',
+    model: 'DL-3xxx / DL-6xxx USB 3.0 2. Ekran',
+    displayName: 'DisplayLink DL-3xxx/6xxx USB 3.0 İkinci Ekran Adaptörü',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['17e9'],
+    driverPackageName: 'TG-USBDisplay-DisplayLink-EVDI',
+    driverVersion: '11.5.0',
+    notes: 'Windows (DisplayLink Graphics Driver), Linux (EVDI/displaylink-driver) ve macOS (DisplayLink Manager) OS sürücüsü gerektirir; ekranı genişlet moduna aldıktan sonra 2. panele otomatik yansıtılır.',
+  },
+  {
+    id: 'usb-display-fresco-fl2000',
+    category: 'vfd',
+    brand: 'Fresco Logic',
+    model: 'FL2000 USB 3.0 - VGA/HDMI 2. Ekran',
+    displayName: 'Fresco Logic FL2000 USB-HDMI/VGA İkinci Ekran',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['1d5c'],
+    driverPackageName: 'TG-USBDisplay-FL2000-WinLinux',
+    driverVersion: '2.1.3',
+    notes: 'FL2000 çipli USB-HDMI/VGA kablolar için OS sürücüsü: Windows FL2000 v2.1 / Linux fl2000_drm çekirdek modülü. Genişletilmiş masaüstü açıldığında müşteri ekranı otomatik gönderilir.',
+  },
+  {
+    id: 'usb-display-silicon-motion',
+    category: 'vfd',
+    brand: 'Silicon Motion',
+    model: 'SM750 / SM768 USB Grafik 2. Ekran',
+    displayName: 'Silicon Motion SM750/SM768 USB Grafik Müşteri Ekranı',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['090c'],
+    driverPackageName: 'TG-USBDisplay-SMI-InstantView',
+    driverVersion: '3.2.1',
+    notes: 'USB-C / USB 3.0 çoklu ekran adaptörleri için InstantView (Windows/macOS/Linux) sürücü profili.',
+  },
+  {
+    id: 'usb-display-macrosilicon-ms912x',
+    category: 'vfd',
+    brand: 'MacroSilicon',
+    model: 'MS912x / MS2109 USB-HDMI 2. Ekran',
+    displayName: 'MacroSilicon MS912x USB-HDMI İkinci Ekran',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['345f', '534d'],
+    driverPackageName: 'TG-USBDisplay-MS912x-UVC',
+    driverVersion: '2.4.0',
+    notes: 'Uygun fiyatlı USB-HDMI dönüştürücüler için MS912x Windows/Linux DRM sürücü profili (1024x768 / 1920x1080).',
+  },
+  {
+    id: 'usb-display-mct-trigger',
+    category: 'vfd',
+    brand: 'MCT (Trigger)',
+    model: 'T6 / USB 2.0-3.0 2. Monitör Adaptörü',
+    displayName: 'MCT Trigger T6 USB İkinci Monitör Adaptörü',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['0711'],
+    driverPackageName: 'TG-USBDisplay-MCT-T6',
+    driverVersion: '3.0.2',
+    notes: 'MCT Trigger T6/T5 yongalı POS müşteri monitörü adaptörleri (Windows MCT/j5create Display Driver, Linux udl/evdi).',
+  },
+  {
+    id: 'usb-display-pos-panel',
+    category: 'vfd',
+    brand: 'Posiflex / Sunmi / Evrensel',
+    model: '7"-15.6" USB Müşteri Ekranı Paneli',
+    displayName: 'Posiflex / Sunmi / Evrensel USB 2. Müşteri Ekranı',
+    popularInTurkey: true,
+    supportedProtocols: ['webusb_hid', 'kds_display', 'usb_serial'],
+    defaultProtocol: 'webusb_hid',
+    usbVendorIds: ['0d3a', '2d95'],
+    driverPackageName: 'TG-USBDisplay-POSPanel-Unified',
+    driverVersion: '2.2.0',
+    notes: 'Entegre çift ekranlı POS kasalarda (Sunmi, Posiflex, iMin) 2. panel yönlendirme ve MusteriEkran.ini tablo senkronizasyonu.',
+  },
+  {
+    id: 'usb-display-touch-waveshare',
+    category: 'vfd',
+    brand: 'Waveshare / Elecrow',
+    model: '7"-10.1" USB Dokunmatik 2. Ekran',
+    displayName: 'Waveshare / Elecrow USB/HDMI Dokunmatik 2. Ekran',
+    popularInTurkey: false,
+    supportedProtocols: ['webusb_hid', 'kds_display'],
+    defaultProtocol: 'webusb_hid',
+    driverPackageName: 'TG-USBDisplay-HID-Touch',
+    driverVersion: '1.8.0',
+    notes: 'USB dokunmatik + HDMI görüntü veren müşteri ekranları için tak-çalıştır HID ve genişletilmiş panel profili.',
+  },
 ];
 
 export interface HardwareDescriptorInput {
@@ -1628,6 +1735,14 @@ export function lookupUsbVendor(usbVendorId?: string | number | null): UsbVendor
   return USB_VENDOR_MAP.find((v) => v.vid === hex);
 }
 
+const GENERIC_SERIAL_BRIDGE_VIDS = new Set(['0403', '1a86', '10c4', '067b', '0525']);
+
+function matchesWordToken(haystack: string, token: string): boolean {
+  if (!haystack || !token) return false;
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(haystack);
+}
+
 export function matchHardwareByDescriptors(input: HardwareDescriptorInput): {
   vendorDescriptor?: UsbVendorDescriptor;
   matchedModels: MarketHardwareModel[];
@@ -1636,45 +1751,86 @@ export function matchHardwareByDescriptors(input: HardwareDescriptorInput): {
 } {
   const vidHex = normalizeHexId(input.usbVendorId);
   const vendorDescriptor = lookupUsbVendor(vidHex);
-  const text = `${input.manufacturer || ''} ${input.productName || ''} ${input.portPath || ''}`.toLowerCase();
+  const isGenericBridge = Boolean(vidHex && GENERIC_SERIAL_BRIDGE_VIDS.has(vidHex));
+  const identityText = `${input.manufacturer || ''} ${input.productName || ''}`.trim().toLowerCase();
+  const portLower = (input.portPath || '').trim().toLowerCase();
+  const isRawOsPort =
+    /^\/dev\/(tty|cu\.)/.test(portLower) ||
+    /^com\d{1,3}$/i.test(portLower);
+  const searchableText = isRawOsPort ? identityText : `${identityText} ${portLower}`.trim();
 
   const scored = MARKET_HARDWARE_CATALOG.map((model) => {
     let score = 0;
+    let hasSpecificSignal = false;
     const brandLower = model.brand.toLowerCase();
-    const modelTokens = model.model.toLowerCase().split(/[\s/]+/).filter((t) => t.length >= 2);
+    const modelTokens = model.model
+      .toLowerCase()
+      .split(/[\s/,]+/)
+      .filter((t) => t.length >= 3);
 
     if (vidHex && model.usbVendorIds?.includes(vidHex)) {
-      score += 55;
-    }
-    if (text.includes(brandLower) || brandLower.split('/').some((b) => text.includes(b.trim()))) {
-      score += 40;
-    }
-    for (const token of modelTokens) {
-      if (text.includes(token)) {
-        score += 30;
+      if (isGenericBridge) {
+        // Generic USB-UART bridges (FTDI/CH340/CP2102/PL2303) are shared by many unrelated devices;
+        // do NOT treat them as high-confidence matches for a specific POS model without identity text.
+        score += 18;
+      } else {
+        score += 65;
+        hasSpecificSignal = true;
       }
     }
+
+    if (
+      searchableText &&
+      (brandLower.split('/').some((b) => {
+        const clean = b.trim();
+        return clean.length >= 3 && matchesWordToken(searchableText, clean);
+      }))
+    ) {
+      score += 45;
+      hasSpecificSignal = true;
+    }
+
+    for (const token of modelTokens) {
+      if (searchableText && matchesWordToken(searchableText, token)) {
+        score += 30;
+        hasSpecificSignal = true;
+      }
+    }
+
     if (input.tcpPort && model.defaultTcpPort === input.tcpPort) {
       score += 35;
+      hasSpecificSignal = true;
     }
-    if (input.portPath?.includes('/dev/usb/lp') && model.category === 'printer') {
-      score += 20;
+
+    if (portLower.includes('/dev/usb/lp') && model.category === 'printer') {
+      score += 25;
     }
-    return { model, score };
+
+    return { model, score, hasSpecificSignal };
   })
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => {
+      if (a.hasSpecificSignal !== b.hasSpecificSignal) {
+        return a.hasSpecificSignal ? -1 : 1;
+      }
+      return b.score - a.score;
+    });
 
   const matchedModels = scored.slice(0, 6).map((s) => s.model);
-  const topScore = scored[0]?.score || 0;
+  const top = scored[0];
+  const topScore = top?.score || 0;
 
-  let reason = 'Genel seri / USB portu tespit edildi';
-  if (scored[0]) {
-    reason = `${scored[0].model.brand} ${scored[0].model.model} ile eşleşti`;
+  let reason = 'Genel seri / USB portu tespit edildi — lütfen cihaz modelini seçin';
+  if (top && top.hasSpecificSignal && topScore >= 55) {
+    reason = `${top.model.brand} ${top.model.model} ile eşleşti`;
+  } else if (isGenericBridge && vendorDescriptor) {
+    reason = `${vendorDescriptor.vendorName} (${vendorDescriptor.chipsetOrBrand}) genel dönüştürücü algılandı; bağlı cihaz markası otomatik belirlenemedi`;
   } else if (vendorDescriptor) {
     reason = `${vendorDescriptor.vendorName} (${vendorDescriptor.chipsetOrBrand}) yongası algılandı`;
   } else if (input.tcpPort) {
     reason = `TCP Port ${input.tcpPort} donanım servisi açık`;
+  } else if (portLower.includes('/dev/usb/lp')) {
+    reason = 'USB yazıcı portu algılandı — yazıcı modelini seçin';
   }
 
   return {
@@ -1817,19 +1973,24 @@ export function buildDriverConfigForModel(
     };
   }
 
+  const isUsbDisplay = model.id.startsWith('usb-display-');
   return {
     category: model.category,
     configKey: 'vfd',
     configPatch: {
       enabled: true,
       modelId: model.id,
+      displayMode: isUsbDisplay ? 'usb_display' : model.category === 'kds' ? 'kds' : 'vfd_serial',
       protocol: chosenProto,
       ipAddress: addr.includes('.') ? addr : '192.168.1.160',
       tcpPort: tcpPort || 8080,
       serialPort: addr.includes('.') ? 'COM6' : addr,
       baudRate,
-      columns: 20,
-      rows: 2,
+      columns: isUsbDisplay ? 11 : 20,
+      rows: isUsbDisplay ? 12 : 2,
+      usbVendorIds: model.usbVendorIds || [],
+      resolution: isUsbDisplay ? '1024x600' : undefined,
+      autoOpenOnSecondMonitor: isUsbDisplay ? true : undefined,
       installedDriver: `${model.driverPackageName} v${model.driverVersion}`,
     },
   };

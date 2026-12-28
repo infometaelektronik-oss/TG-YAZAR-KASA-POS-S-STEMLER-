@@ -38,6 +38,10 @@ import { HardwareScreen } from '../hardware/HardwareScreen';
 import { SmartScraperWorkspace } from '../scraper/SmartScraperWorkspace';
 import { UpdateCenterPanel } from './UpdateCenterPanel';
 import { PosNavKey } from '../layout/PosSidebar';
+import {
+  loadLastCustomerDisplayState,
+  publishCustomerDisplayState,
+} from '../pos/CustomerDisplayScreen';
 import { AppLang, translate } from '../../shared/i18n';
 import {
   Bot,
@@ -310,6 +314,23 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
       setCriticalStockVoiceEnabled(voiceEnabled);
       assistantEventBus.updatePrefs({ criticalStockVoiceEnabled: voiceEnabled });
       onProfileUpdated(updated);
+      // Immediately reflect updated business name on live customer display
+      const prevDisplay = loadLastCustomerDisplayState();
+      publishCustomerDisplayState({
+        businessName: updated.businessName || 'TG POS İşletmem',
+        receiptNo: prevDisplay?.receiptNo || '',
+        customerName: prevDisplay?.customerName,
+        items: prevDisplay?.items || [],
+        subtotal: prevDisplay?.subtotal || 0,
+        discountTotal: prevDisplay?.discountTotal || 0,
+        grandTotal: prevDisplay?.grandTotal || 0,
+        lastScannedName: prevDisplay?.lastScannedName,
+        lastScannedPrice: prevDisplay?.lastScannedPrice,
+        status: prevDisplay?.status || 'idle',
+        paidAmount: prevDisplay?.paidAmount,
+        changeDue: prevDisplay?.changeDue,
+        updatedAt: Date.now(),
+      });
       showStatus('İşletme profili, tema ve menü düzeni kaydedildi.');
     } catch (err: any) {
       showStatus(err?.message || 'Profil kaydedilemedi.', 'err');
@@ -727,210 +748,212 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
   };
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-[#030a18] border border-[#153b75] rounded-lg text-slate-900">
-      {/* Compact Midnight Navy Settings Top Bar */}
-      <div className="bg-gradient-to-r from-[#071836] to-[#040e21] border-b border-[#164182] px-3 py-2 flex items-center justify-between gap-2 flex-shrink-0 text-white">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-sky-400 flex-shrink-0" />
-            <h1 className="text-xs sm:text-sm font-black tracking-wide truncate">
-              AYARLAR VE SİSTEM YÖNETİMİ
-            </h1>
+    <div className="h-full w-full flex flex-col overflow-hidden bg-[#030a18] border border-sky-400/45 rounded-xl shadow-[0_0_26px_rgba(14,165,233,0.16)] text-slate-100">
+      {/* Glowing Midnight Navy Settings Top Bar with TG POS Logo */}
+      <div className="bg-[linear-gradient(90deg,#08204c_0%,#061634_50%,#040e22_100%)] border-b border-sky-400/40 px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap flex-shrink-0 text-white shadow-[0_2px_18px_rgba(14,165,233,0.16)]">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-11 w-11 rounded-lg bg-[#041029]/90 border border-sky-400/50 shadow-[0_0_16px_rgba(56,189,248,0.28)] flex items-center justify-center p-1 flex-shrink-0 overflow-hidden">
+            <img
+              src="/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png"
+              alt="TG POS"
+              className="h-full w-full object-contain"
+              draggable={false}
+            />
           </div>
-          <p className="text-[11px] text-slate-300 truncate mt-0.5">
-            Aktif Sektör: <strong className="text-emerald-300">{primarySectorDef.name}</strong>
-            {businessProfile.secondarySectors.length > 0 && ` (+${businessProfile.secondarySectors.length} ek sektör)`}
-          </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-sky-400 flex-shrink-0" />
+              <h1 className="text-sm sm:text-base font-black tracking-wide truncate text-white drop-shadow-[0_0_8px_rgba(56,189,248,0.3)]">
+                Ayarlar ve Sistem Yönetimi
+              </h1>
+            </div>
+            <p className="text-[11px] sm:text-xs text-sky-200/85 truncate mt-0.5">
+              <strong className="text-white font-bold">
+                {businessProfile.businessName || 'TG POS İşletmem'}
+              </strong>
+              <span className="mx-1.5 text-sky-400/60">•</span>
+              Aktif Sektör: <strong className="text-emerald-300">{primarySectorDef.name}</strong>
+              {businessProfile.secondarySectors.length > 0 && ` (+${businessProfile.secondarySectors.length} ek sektör)`}
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+          {/* Quick Top Settings Search */}
+          <div className="relative flex items-center w-44 sm:w-52">
+            <Search className="w-3.5 h-3.5 text-sky-300/80 absolute left-2.5 pointer-events-none" />
+            <input
+              type="text"
+              value={settingsSearch}
+              onChange={(e) => setSettingsSearch(e.target.value)}
+              placeholder="Ayar ara..."
+              className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#030a18] border border-sky-400/40 text-xs font-medium text-white placeholder-slate-400 focus:outline-none focus:border-sky-300 focus:shadow-[0_0_12px_rgba(56,189,248,0.3)]"
+            />
+            {settingsSearch && (
+              <button
+                type="button"
+                onClick={() => setSettingsSearch('')}
+                title="Aramayı temizle"
+                className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             data-testid="settings-open-update-center-btn"
             onClick={() => {
+              setSettingsSearch('');
               setActiveModule('mod_integrations');
               setOpenGroups((prev) => ({ ...prev, grp_business: true }));
             }}
-            className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#112d61] border border-[#1a4991] text-sky-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg bg-[#08204a] hover:bg-[#0d306b] border border-sky-400/50 text-sky-100 text-xs font-bold cursor-pointer whitespace-nowrap shadow-[0_0_14px_rgba(56,189,248,0.2)] transition-all"
           >
             Güncelleme &amp; Uyumluluk
           </button>
           <button
             type="button"
             onClick={onOpenWizard}
-            className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-lg bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 border border-emerald-300/70 text-slate-950 text-xs font-black cursor-pointer whitespace-nowrap shadow-[0_0_16px_rgba(16,185,129,0.32)] transition-all"
           >
             Sektör Sihirbazı
           </button>
         </div>
       </div>
 
+      {/* Horizontal Glowing Category Pill Tabs (Replaces Side Panel) */}
+      <div className="bg-[#040d21] border-b border-sky-400/30 px-3 sm:px-4 pt-2 pb-1.5 flex items-center gap-2 overflow-x-auto flex-shrink-0">
+        {SETTINGS_GROUPS.map((grp) => {
+          const isGroupActive = activeGroupMeta.id === grp.id && !settingsSearch.trim();
+          return (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => {
+                setSettingsSearch('');
+                setOpenGroups((prev) => ({ ...prev, [grp.id]: true }));
+                if (!grp.moduleIds.includes(activeModule) && grp.moduleIds[0]) {
+                  setActiveModule(grp.moduleIds[0]);
+                }
+              }}
+              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold whitespace-nowrap inline-flex items-center gap-2 cursor-pointer transition-all border ${
+                isGroupActive
+                  ? 'bg-gradient-to-b from-sky-500 to-blue-700 border-sky-300 text-white shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                  : 'bg-[#071836]/90 hover:bg-[#0b2552] border-sky-400/25 text-sky-100/85 hover:text-white'
+              }`}
+            >
+              {renderGroupIcon(grp.id)}
+              <span>{grp.label}</span>
+              <span className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded ${isGroupActive ? 'bg-white/20 text-white' : 'bg-[#040c1d] text-sky-300/80'}`}>
+                {grp.moduleIds.length}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Compact Horizontal Sub-Module Navigation Strip (Full Width, No Sidebar) */}
+      <div className="bg-[#030b1c] border-b border-sky-400/30 px-3 sm:px-4 py-1.5 flex items-center gap-1.5 overflow-x-auto flex-shrink-0">
+        {(settingsSearch.trim().length > 0
+          ? filteredSettingsGroups.flatMap((g) => g.modules)
+          : activeGroupMeta.moduleIds
+              .map((id) => moduleMap.get(id))
+              .filter((m): m is (typeof SYSTEM_MODULES_21)[number] => Boolean(m))
+        ).map((mod) => {
+          const isSelected = activeModule === mod.id;
+          const isRecommended = sectorUx.priorityModuleIds.includes(mod.id);
+          return (
+            <button
+              key={mod.id}
+              type="button"
+              onClick={() => setActiveModule(mod.id)}
+              title={mod.description}
+              className={`px-3 py-1.5 rounded-md text-[11.5px] whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-all border ${
+                isSelected
+                  ? 'bg-gradient-to-r from-[#0e397e] to-[#0a2759] border-sky-300 text-white font-extrabold shadow-[0_0_12px_rgba(56,189,248,0.3)]'
+                  : 'bg-[#06142e] border-sky-400/20 text-slate-300 hover:bg-[#0a224d] hover:text-white font-semibold'
+              }`}
+            >
+              <span>{mod.shortLabel}</span>
+              {isRecommended && (
+                <span
+                  className={`text-[9px] px-1.5 py-0.2 rounded font-bold flex-shrink-0 ${
+                    isSelected
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-emerald-950 text-emerald-300 border border-emerald-500/45'
+                  }`}
+                >
+                  Öneri
+                </span>
+              )}
+            </button>
+          );
+        })}
+        {settingsSearch.trim().length > 0 && filteredSettingsGroups.length === 0 && (
+          <span className="text-[11px] text-slate-400 px-2 py-1">
+            Aramayla eşleşen ayar bulunamadı.
+          </span>
+        )}
+      </div>
+
       {/* Inline Status Toast */}
       {statusMsg && (
         <div
-          className={`mx-2.5 mt-2 px-3 py-1.5 rounded-md border text-xs font-bold flex items-center gap-1.5 flex-shrink-0 ${
+          className={`mx-3 mt-2.5 px-3.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-2 flex-shrink-0 shadow-sm ${
             statusMsg.type === 'err'
-              ? 'bg-red-100 border-red-400 text-red-900'
-              : 'bg-emerald-100 border-emerald-500 text-emerald-900'
+              ? 'bg-red-950/90 border-red-400 text-red-100'
+              : 'bg-emerald-950/90 border-emerald-400 text-emerald-100'
           }`}
         >
           {statusMsg.type === 'err' ? (
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-300" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+            <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-300" />
           )}
           <span>{statusMsg.text}</span>
         </div>
       )}
 
-      {/* 2-Column Categorized Settings Layout */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-        {/* Left Grouped Category Sidebar */}
-        <aside className="w-full md:w-[228px] lg:w-[244px] max-h-[210px] md:max-h-none bg-[#051024] border-b md:border-b-0 md:border-r border-[#153b75] flex flex-col flex-shrink-0 overflow-hidden text-slate-100">
-          {/* Quick Settings Search */}
-          <div className="p-2 border-b border-[#112d5c] flex-shrink-0">
-            <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
-              <input
-                type="text"
-                value={settingsSearch}
-                onChange={(e) => setSettingsSearch(e.target.value)}
-                placeholder="Ayarlarda ara..."
-                className="w-full pl-8 pr-7 py-1.5 rounded-md bg-[#030a18] border border-[#184384] text-xs font-medium text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-400"
-              />
-              {settingsSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSettingsSearch('')}
-                  title="Aramayı temizle"
-                  className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* 5 Grouped Accordion Categories */}
-          <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5">
-            {filteredSettingsGroups.map((grp) => {
-              const isOpen = settingsSearch.trim().length > 0 || Boolean(openGroups[grp.id]);
-              const containsActive = grp.moduleIds.includes(activeModule);
-              return (
-                <div
-                  key={grp.id}
-                  className="rounded-md border border-[#112d5c] bg-[#040c1d] overflow-hidden"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenGroups((prev) => ({ ...prev, [grp.id]: !isOpen }))
-                    }
-                    className={`w-full px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-left text-[11px] font-extrabold cursor-pointer transition-colors ${
-                      containsActive
-                        ? 'bg-[#081d42] text-white'
-                        : 'text-slate-300 hover:bg-[#071632] hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0 truncate">
-                      {renderGroupIcon(grp.id)}
-                      <span className="truncate">{grp.label}</span>
-                    </span>
-                    <span className="flex items-center gap-1 flex-shrink-0 text-slate-400">
-                      <span className="text-[9.5px] font-mono tabular-nums">{grp.modules.length}</span>
-                      {isOpen ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      )}
-                    </span>
-                  </button>
-
-                  {isOpen && (
-                    <div className="p-1 space-y-0.5 border-t border-[#102952] bg-[#030a18]">
-                      {grp.modules.map((mod) => {
-                        const isSelected = activeModule === mod.id;
-                        const isRecommended = sectorUx.priorityModuleIds.includes(mod.id);
-                        return (
-                          <button
-                            key={mod.id}
-                            type="button"
-                            onClick={() => setActiveModule(mod.id)}
-                            title={mod.description}
-                            className={`w-full px-2 py-1.5 rounded text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-all ${
-                              isSelected
-                                ? 'bg-[#0d2d66] border border-sky-400 text-white font-extrabold shadow-xs'
-                                : 'border border-transparent text-slate-300 hover:bg-[#081833] hover:text-white font-semibold'
-                            }`}
-                          >
-                            <span className="truncate">{mod.shortLabel}</span>
-                            {isRecommended && (
-                              <span
-                                className={`text-[9px] px-1.5 py-0.2 rounded font-bold flex-shrink-0 ${
-                                  isSelected
-                                    ? 'bg-emerald-500 text-slate-950'
-                                    : 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
-                                }`}
-                              >
-                                Öneri
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {filteredSettingsGroups.length === 0 && (
-              <div className="p-4 text-center text-[11px] text-slate-400">
-                Aramayla eşleşen ayar bulunamadı.
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Right Focused Module Content Panel */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#edf1f7] overflow-hidden">
+      {/* Full-Width Module Content Panel (Zero Side Panel) */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[radial-gradient(ellipse_at_top,#0a2048_0%,#051128_55%,#030a18_100%)] overflow-hidden">
           {/* Active Category + Module Breadcrumb Header */}
-          <div className="px-3 py-2 bg-[#071836] border-b border-[#164182] text-white flex items-center justify-between gap-2 flex-shrink-0">
+          <div className="px-4 py-2 bg-[#061838]/95 border-b border-sky-400/35 text-white flex items-center justify-between gap-3 flex-shrink-0 shadow-[0_1px_12px_rgba(14,165,233,0.12)]">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-sky-300">
                 <span>{activeGroupMeta.label}</span>
-                <span>/</span>
+                <span className="text-sky-400/55">/</span>
                 <span data-testid="settings-sector-spotlight" className="text-emerald-300 truncate">
                   {sectorUx.settingsSpotlightTitle}
                 </span>
               </div>
-              <div className="text-xs sm:text-sm font-black truncate mt-0.5">
+              <div className="text-sm sm:text-[15px] font-black truncate mt-0.5 text-white">
                 {activeModuleMeta.title}
               </div>
-              <div className="text-[10.5px] text-slate-300 truncate">
+              <div className="text-[11px] text-sky-100/75 truncate">
                 {activeModuleMeta.description}
               </div>
             </div>
             {currentUser && (
-              <span className="text-[10px] px-2 py-0.5 bg-[#040e21] border border-[#1a4991] rounded font-mono text-sky-200 flex-shrink-0">
+              <span className="text-[11px] px-2.5 py-1 bg-[#040e21] border border-sky-400/45 rounded-lg font-mono text-sky-200 flex-shrink-0 shadow-[0_0_10px_rgba(56,189,248,0.16)]">
                 {currentUser.username} ({currentUser.role})
               </span>
             )}
           </div>
 
           {/* Main Scrollable Module Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+          <div className="tg-settings-dark flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-3.5">
         {needsAuthPrompt ? (
-          <div className="bg-white border border-slate-400 rounded-sm p-5 text-center space-y-3 shadow-sm">
-            <Lock className="w-8 h-8 text-[#0b238c] mx-auto" />
-            <h3 className="text-sm font-black text-slate-900">Operatör Oturumu Gerekiyor</h3>
-            <p className="text-xs text-slate-600 max-w-sm mx-auto">
-              Güvenlik ve rol tabanlı erişim (RBAC) gereği <strong>{activeModuleMeta.title}</strong> verilerini görüntülemek ve düzenlemek için giriş yapmalısınız.
+          <div className="bg-[#061530]/95 border border-sky-400/45 rounded-xl p-7 text-center space-y-3.5 shadow-[0_0_24px_rgba(14,165,233,0.18)] text-white max-w-lg mx-auto mt-6">
+            <Lock className="w-10 h-10 text-sky-400 mx-auto drop-shadow-[0_0_12px_rgba(56,189,248,0.45)]" />
+            <h3 className="text-base font-black text-white">Operatör Oturumu Gerekiyor</h3>
+            <p className="text-xs text-sky-100/80 max-w-sm mx-auto leading-relaxed">
+              Güvenlik ve rol tabanlı erişim (RBAC) gereği <strong className="text-white">{activeModuleMeta.title}</strong> verilerini görüntülemek ve düzenlemek için giriş yapmalısınız.
             </p>
             <button
               type="button"
               onClick={onOpenLoginModal}
-              className="px-4 py-2 rounded-sm bg-gradient-to-b from-[#16a34a] to-[#052e16] text-white text-xs font-black border border-emerald-950 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-5 py-2.5 rounded-lg bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-slate-950 text-xs font-black border border-emerald-300/70 inline-flex items-center gap-2 cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.3)]"
             >
               <LogIn className="w-4 h-4" />
               <span>Operatör Girişi Yap</span>
@@ -3142,19 +3165,12 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-                            showStatus('Tarayıcı sesli okuma (TTS) desteklemiyor.', 'err');
-                            return;
-                          }
                           const text =
                             criticalLocalAlerts.length === 0
                               ? 'Kritik stok uyarısı bulunmuyor, tüm ürünler yeterli.'
                               : `Dikkat: ${criticalLocalAlerts.length} üründe kritik stok seviyesi tespit edildi. İlk ürün ${criticalLocalAlerts[0].name}, kalan stok ${criticalLocalAlerts[0].stock}.`;
-                          window.speechSynthesis.cancel();
-                          const u = new SpeechSynthesisUtterance(text);
-                          u.lang = lang === 'en' ? 'en-US' : 'tr-TR';
-                          window.speechSynthesis.speak(u);
-                          showStatus('Sesli kritik stok özeti okunuyor.');
+                          assistantEventBus.speakText(text, false).catch(() => {});
+                          showStatus('Gemini AI sesiyle kritik stok özeti okunuyor.');
                         }}
                         className="px-2.5 py-1 bg-slate-900 text-amber-300 rounded-sm text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
                       >
@@ -3273,7 +3289,6 @@ export const BusinessSettingsHub: React.FC<BusinessSettingsHubProps> = ({
           </>
         )}
           </div>
-        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { validateScraperSourceUrl } from './security.ts';
+import { safeFetchNoSsrf, validateScraperSourceUrl } from './security.ts';
 import {
   extractDoor1ChainHtmlProducts,
   extractSanitizedPriceFromText,
@@ -534,7 +534,7 @@ export async function fetchProductsFromSource(source: SourceRecord): Promise<Con
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), Math.min(15000, Math.max(2000, source.timeout_ms || 8000)));
-        const resp = await fetch(source.base_url, {
+        const resp = await safeFetchNoSsrf(source.base_url, {
           method: source.adapter_kind === 'graphql' ? 'POST' : 'GET',
           signal: ctrl.signal,
           headers: {

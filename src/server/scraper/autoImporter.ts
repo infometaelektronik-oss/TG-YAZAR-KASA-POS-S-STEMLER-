@@ -5,7 +5,20 @@ import { processAndStoreProductImage } from './imageEngine.ts';
 import { extractSectorSpecificAttributes } from './sectorCatalogEngine.ts';
 import { buildSeparatedPricing, recordSupplierPricesAndHistory } from './priceIntelligence.ts';
 import { scheduleAutoPluSyncForProduct } from '../scalePluSync.ts';
+import { classifyMarketProduct } from '../../shared/marketCategoryClassifier.ts';
 import type { AutomationSettings, RecognitionDecision, ScrapedRawProduct } from './types.ts';
+
+export function isUserPriorityProduct(productId: string, attributesJson?: string | null): boolean {
+  if (productId && productId.startsWith('stk-')) return true;
+  if (!attributesJson) return false;
+  try {
+    const attrs = JSON.parse(attributesJson) as Record<string, unknown>;
+    const src = String(attrs?.source || attrs?.importSource || '').toLowerCase();
+    return src === 'stock_card_import' || src === 'stock_card_csv' || src === 'stok_kart' || attrs?.priorityLocked === '1' || attrs?.priorityLocked === true;
+  } catch {
+    return false;
+  }
+}
 
 export interface IngestOutcome {
   action: 'imported' | 'updated' | 'quarantined';
@@ -87,8 +100,10 @@ export async function ingestScrapedProduct(options: {
 
     if (decision.action === 'auto_merge_existing' && decision.matchedProductId) {
       const existing = db
-        .prepare('SELECT id, price, cost_price, vat_rate, image, brand, description, stock FROM products WHERE id = ?')
+        .prepare('SELECT id, price, cost_price, vat_rate, image, brand, description, stock, attributes_json FROM products WHERE id = ?')
         .get(decision.matchedProductId) as any;
+
+      const userPriority = isUserPriorityProduct(existing.id, existing.attributes_json);
 
       const peerRows = db
         .prepare(
@@ -98,11 +113,18 @@ export async function ingestScrapedProduct(options: {
       const peerPrices = peerRows.map((r) => r.p).filter((n): n is number => typeof n === 'number' && n > 0);
 
       const snapshot = buildSeparatedPricing(raw, existing, peerPrices);
+      // User-uploaded stock list products ALWAYS keep priority on sale/cost price during autonomous scans.
+      // Scraped prices are still saved to supplier_prices/price_history for side-by-side comparison.
       const nextSalePrice =
-        settings.autoUpdatePosSalePrice && snapshot.recommendedPrice && snapshot.priceStatus === 'verified'
+        !userPriority &&
+        settings.autoUpdatePosSalePrice &&
+        snapshot.recommendedPrice &&
+        snapshot.priceStatus === 'verified'
           ? snapshot.recommendedPrice
           : existing.price;
-      const nextCostPrice = snapshot.supplierCostPrice ?? existing.cost_price;
+      const nextCostPrice = !userPriority
+        ? (snapshot.supplierCostPrice ?? existing.cost_price)
+        : existing.cost_price;
 
       const userLockedImg = db
         .prepare('SELECT id FROM product_images WHERE product_id = ? AND user_selected_locked = 1 LIMIT 1')
@@ -201,6 +223,11 @@ export async function ingestScrapedProduct(options: {
       ...(raw.attributes || {}),
     };
 
+    const resolvedNewCategory =
+      detectedSectorKey === 'market'
+        ? classifyMarketProduct(raw.title, raw.brand, decision.resolvedCategory)
+        : decision.resolvedCategory;
+
     db.prepare(
       `INSERT INTO products (
         id, business_id, sector_key, barcode, plu_code, name, normalized_name, brand, model, description,
@@ -218,7 +245,7 @@ export async function ingestScrapedProduct(options: {
       raw.brand || null,
       raw.model || null,
       raw.description || null,
-      decision.resolvedCategory,
+      resolvedNewCategory,
       raw.unit || (raw.weightText?.toLowerCase().includes('kg') ? 'kg' : 'piece'),
       weightVal,
       weightUnit,

@@ -1,9 +1,13 @@
 node_modules/
-build/*
-!build/icon.png
+build/
 dist/
 dist-server/
 release/
+installer/payload/
+installer/dist/
+data/
+public/assets/uploads/
+*.db*
 coverage/
 .DS_Store
 *.log

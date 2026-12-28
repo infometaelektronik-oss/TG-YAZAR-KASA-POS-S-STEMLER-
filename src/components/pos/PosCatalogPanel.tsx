@@ -11,6 +11,10 @@ import {
 import { getSectorTheme } from '../../shared/sectorThemes';
 import { getSectorUxProfile } from '../../shared/sectorUxProfiles';
 import { resolveProductImageUrl } from '../../shared/sectorProductAssets';
+import {
+  foldTurkishSearchText,
+  matchBarcodeCandidates,
+} from '../../shared/marketCategoryClassifier';
 
 export type PosCategoryKey = string;
 
@@ -23,52 +27,46 @@ export const REFERENCE_PRODUCT_PHOTOS: { label: string; url: string; sector?: st
 const formatTR = (num: number, decimals = 2) => num.toFixed(decimals).replace('.', ',');
 
 export const matchesPosCategory = (p: Product, cat: PosCategoryKey): boolean => {
-  const upperCat = (cat || 'KARMA').toUpperCase();
-  if (upperCat === 'KARMA' || upperCat === 'TÜMÜ') return true;
+  const foldedCat = foldTurkishSearchText(cat || 'KARMA');
+  if (!foldedCat || foldedCat === 'karma' || foldedCat === 'tumu') return true;
 
-  const c = (p.category || '').toUpperCase();
-  const n = (p.name || '').toLowerCase();
+  const foldedProdCat = foldTurkishSearchText(p.category || '');
+  if (!foldedProdCat) return foldedCat === 'genel & diger';
+  if (foldedProdCat === foldedCat) return true;
 
-  if (c === upperCat) return true;
-  if (c.includes(upperCat) || upperCat.includes(c)) return true;
-
-  switch (upperCat) {
-    case 'SEBZE':
-      if (c === 'MEYVE & SEBZE') {
-        return (
-          n.includes('domates') ||
-          n.includes('salatalık') ||
-          n.includes('patates') ||
-          n.includes('soğan') ||
-          n.includes('biber') ||
-          n.includes('kabak') ||
-          n.includes('patlıcan')
-        );
-      }
-      return false;
-    case 'MEYVE':
-      if (c === 'MEYVE & SEBZE') {
-        return (
-          n.includes('elma') ||
-          n.includes('muz') ||
-          n.includes('portakal') ||
-          n.includes('limon') ||
-          n.includes('armut') ||
-          n.includes('çilek') ||
-          n.includes('üzüm')
-        );
-      }
-      return false;
-    case 'MEYVE-2':
-      return c === 'KURUYEMİŞ' || c === 'ATIŞTIRMALIK' || c === 'MEYVE-2';
-    case 'YEŞİLLİK':
-      return c === 'FIRIN' || c === 'YEŞİLLİK';
-    case 'BAKLİYAT':
-      return c === 'TEMEL GIDA' || c === 'BAKLİYAT';
-    case 'ŞARKÜTERİ':
-      return c === 'ŞARKÜTERİ' || c === 'PEYNİR' || c === 'ZEYTİN' || c === 'YUMURTA' || c === 'SÜT ÜRÜNLERİ';
-    case 'TEMİZLİK':
-      return c === 'İÇECEK' || c === 'TEMİZLİK';
+  // Support exact alias equivalence across older saved/starter labels without cross-routing
+  switch (foldedCat) {
+    case 'bakliyat':
+      return foldedProdCat === 'temel gida' || foldedProdCat === 'temel gida & bakliyat';
+    case 'temel gida & bakliyat':
+      return foldedProdCat === 'temel gida' || foldedProdCat === 'bakliyat';
+    case 'temizlik & deterjan':
+      return foldedProdCat === 'temizlik';
+    case 'sut & kahvaltilik':
+      return (
+        foldedProdCat === 'sut urunleri' ||
+        foldedProdCat === 'peynir' ||
+        foldedProdCat === 'zeytin' ||
+        foldedProdCat === 'yumurta' ||
+        foldedProdCat === 'kahvaltilik'
+      );
+    case 'sarkuteri & et':
+      return foldedProdCat === 'sarkuteri';
+    case 'manav & yesillik':
+      return (
+        foldedProdCat === 'meyve & sebze' ||
+        foldedProdCat === 'sebze' ||
+        foldedProdCat === 'meyve' ||
+        foldedProdCat === 'yesillik'
+      );
+    case 'firin & ekmek':
+      return foldedProdCat === 'firin' || foldedProdCat === 'ekmek';
+    case 'kagit urunleri':
+      return foldedProdCat === 'kagit' || foldedProdCat === 'kagit urunleri';
+    case 'tutun & cakmak':
+      return foldedProdCat === 'tutun' || foldedProdCat === 'sigara';
+    case 'genel & diger':
+      return foldedProdCat === 'genel' || foldedProdCat === 'diger';
     default:
       return false;
   }
@@ -95,7 +93,9 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
   searchQuery = '',
   onProductClick,
 }) => {
+  const CATALOG_PAGE_SIZE = 120;
   const [activeQuickFilter, setActiveQuickFilter] = React.useState<string>('');
+  const [visibleLimit, setVisibleLimit] = React.useState<number>(CATALOG_PAGE_SIZE);
 
   const resolvedPrimarySector = primarySector || activeSectors?.[0] || 'market';
   const sectorTheme = React.useMemo(
@@ -112,6 +112,10 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
     setActiveQuickFilter('');
   }, [sectorsKey]);
 
+  React.useEffect(() => {
+    setVisibleLimit(CATALOG_PAGE_SIZE);
+  }, [selectedCategory, searchQuery, activeQuickFilter, sectorsKey]);
+
   const categoryList =
     categories && categories.length > 0 ? categories : MARKET_CLASSIC_CATEGORIES;
 
@@ -126,40 +130,68 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
     [products, resolvedPrimarySector, activeSectors]
   );
 
-  const filteredProducts = activeProductPool.filter((p) => {
-    const matchesCat = matchesPosCategory(p, selectedCategory);
-    const q = searchQuery.trim().toLowerCase();
-    const matchesSearch =
-      q === '' ||
-      p.name.toLowerCase().includes(q) ||
-      p.barcode.includes(q) ||
-      (p.brand && p.brand.toLowerCase().includes(q)) ||
-      (p.manufacturerCode && p.manufacturerCode.toLowerCase().includes(q)) ||
-      (p.pluCode && p.pluCode.includes(q)) ||
-      (p.attributes &&
-        Object.values(p.attributes).some((v) => String(v).toLowerCase().includes(q)));
-
-    let matchesQuick = true;
+  const filteredProducts = React.useMemo(() => {
+    const rawTrimmed = searchQuery.trim();
+    const foldedQuery = foldTurkishSearchText(rawTrimmed);
     const fq = activeQuickFilter.trim();
-    if (fq) {
-      if (fq === 'kg:') matchesQuick = Boolean(p.isWeighable || p.unit === 'kg');
-      else if (fq === 'plu:') matchesQuick = Boolean(p.pluCode);
-      else if (fq === 'imei:' || fq === 'serial:') matchesQuick = Boolean(p.hasSerialImei);
-      else if (fq === 'low:') matchesQuick = p.stock <= p.minStockAlert;
-      else {
-        const lowFq = fq.toLowerCase();
-        matchesQuick =
-          p.name.toLowerCase().includes(lowFq) ||
-          (p.category || '').toLowerCase().includes(lowFq) ||
-          (p.brand || '').toLowerCase().includes(lowFq) ||
-          (p.manufacturerCode || '').toLowerCase().includes(lowFq) ||
+    const foldedFq = foldTurkishSearchText(fq);
+
+    return activeProductPool.filter((p) => {
+      const matchesCat = matchesPosCategory(p, selectedCategory);
+      if (!matchesCat) return false;
+
+      let matchesSearch = true;
+      if (rawTrimmed !== '') {
+        matchesSearch =
+          foldTurkishSearchText(p.name).includes(foldedQuery) ||
+          p.barcode.includes(rawTrimmed) ||
+          matchBarcodeCandidates(
+            rawTrimmed,
+            p.barcode,
+            p.pluCode,
+            p.manufacturerCode,
+            p.unitConversions
+          ) ||
+          (p.brand ? foldTurkishSearchText(p.brand).includes(foldedQuery) : false) ||
+          (p.category ? foldTurkishSearchText(p.category).includes(foldedQuery) : false) ||
+          (p.manufacturerCode
+            ? foldTurkishSearchText(p.manufacturerCode).includes(foldedQuery)
+            : false) ||
+          (p.pluCode ? p.pluCode.includes(rawTrimmed) : false) ||
           (p.attributes
-            ? Object.values(p.attributes).some((v) => String(v).toLowerCase().includes(lowFq))
+            ? Object.values(p.attributes).some((v) =>
+                foldTurkishSearchText(String(v)).includes(foldedQuery)
+              )
             : false);
       }
-    }
-    return matchesCat && matchesSearch && matchesQuick;
-  });
+      if (!matchesSearch) return false;
+
+      if (fq) {
+        if (fq === 'kg:') return Boolean(p.isWeighable || p.unit === 'kg');
+        if (fq === 'plu:') return Boolean(p.pluCode);
+        if (fq === 'imei:' || fq === 'serial:') return Boolean(p.hasSerialImei);
+        if (fq === 'low:') return p.stock <= p.minStockAlert;
+        return (
+          foldTurkishSearchText(p.name).includes(foldedFq) ||
+          foldTurkishSearchText(p.category || '').includes(foldedFq) ||
+          foldTurkishSearchText(p.brand || '').includes(foldedFq) ||
+          foldTurkishSearchText(p.manufacturerCode || '').includes(foldedFq) ||
+          (p.attributes
+            ? Object.values(p.attributes).some((v) =>
+                foldTurkishSearchText(String(v)).includes(foldedFq)
+              )
+            : false)
+        );
+      }
+      return true;
+    });
+  }, [activeProductPool, selectedCategory, searchQuery, activeQuickFilter]);
+
+  const visibleProducts = React.useMemo(
+    () => filteredProducts.slice(0, visibleLimit),
+    [filteredProducts, visibleLimit]
+  );
+  const remainingCount = Math.max(0, filteredProducts.length - visibleProducts.length);
 
   const formatCardMetadata = (p: Product): string => {
     const parts: string[] = [];
@@ -183,10 +215,10 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
     <div
       data-sector-layout={sectorTheme.layoutVariant}
       data-sector-key={sectorTheme.key}
-      className="flex-1 min-w-0 flex gap-1 overflow-hidden h-full"
+      className="flex-1 min-w-0 flex gap-2 overflow-hidden h-full"
     >
       {/* ZONE 3: ORTA-SAĞ DİKEY KATEGORİ SEKMELERİ SÜTUNU (Midnight Navy & Emerald) */}
-      <div className="w-[96px] sm:w-[116px] lg:w-[126px] flex flex-col gap-1 h-full flex-shrink-0 overflow-y-auto scrollbar-none">
+      <div className="w-[104px] sm:w-[120px] lg:w-[132px] flex flex-col gap-1.5 h-full flex-shrink-0 overflow-y-auto scrollbar-none pr-0.5">
         {categoryList.map((cat) => {
           const isSelected = selectedCategory === cat;
           const isKarma = cat.toUpperCase() === 'KARMA';
@@ -205,7 +237,9 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                   : sectorTheme.categoryTabGradient,
                 borderColor: isSelected ? '#38bdf8' : sectorTheme.categoryTabBorder,
               }}
-              className={`flex-1 min-h-[40px] px-1.5 rounded-md font-extrabold text-[11px] sm:text-xs tracking-tight text-white border shadow-sm cursor-pointer transition-all active:scale-[0.97] flex items-center justify-center text-center leading-tight ${
+              className={`${
+                categoryList.length > 10 ? 'flex-none min-h-[46px]' : 'flex-1 min-h-[42px]'
+              } px-2 py-1.5 rounded-lg font-extrabold text-[11px] sm:text-xs tracking-tight text-white border shadow-sm cursor-pointer transition-all active:scale-[0.97] flex items-center justify-center text-center leading-tight ${
                 isSelected
                   ? 'ring-2 ring-sky-400/90 brightness-125'
                   : 'opacity-90 hover:opacity-100 hover:brightness-115'
@@ -218,17 +252,17 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
       </div>
 
       {/* ZONE 4: SEKTÖRE ÖZEL VİTRİN & HIZLI ÜRÜN KARTLARI */}
-      <div className="flex-1 min-w-0 h-full overflow-y-auto pr-0.5 flex flex-col gap-1.5">
+      <div className="flex-1 min-w-0 h-full overflow-y-auto pr-1 flex flex-col gap-2">
         {/* Sector Atmosphere Bar */}
         <div
           style={{
             backgroundColor: sectorTheme.cardBg,
             borderColor: sectorTheme.cardBorder,
           }}
-          className="flex items-center justify-between gap-2 border rounded-md px-2.5 py-1.5 flex-shrink-0 text-[11px]"
+          className="flex items-center justify-between gap-2 border rounded-lg px-3 py-2 flex-shrink-0 text-[11px]"
         >
           <span
-            className={`font-bold truncate flex items-center gap-1.5 text-slate-100 ${
+            className={`font-bold min-w-0 truncate flex items-center gap-1.5 text-slate-100 ${
               sectorTheme.isLuxurySerif ? 'font-serif-luxury text-xs' : ''
             }`}
           >
@@ -236,14 +270,14 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
             <span className="truncate">{sectorTheme.atmosphereLabel}</span>
           </span>
 
-          <span className="text-[10px] font-bold text-sky-300/80 tabular-nums whitespace-nowrap">
+          <span className="text-[10.5px] font-bold text-sky-300/85 tabular-nums truncate max-w-[55%] text-right">
             {filteredProducts.length} Ürün · {sectorUx.architectureBadge}
           </span>
         </div>
 
         {/* Sector-Specific Quick Attribute Filter Chips */}
         {sectorUx.quickFilters.length > 1 && (
-          <div className="flex items-center gap-1 overflow-x-auto scrollbar-none flex-shrink-0 pb-0.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-shrink-0 pb-0.5">
             {sectorUx.quickFilters.map((qf) => {
               const isSelected = activeQuickFilter === qf.query;
               return (
@@ -259,7 +293,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                       ? { backgroundColor: sectorTheme.accentSolidBg, color: sectorTheme.accentSolidText }
                       : { backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }
                   }
-                  className={`px-2.5 py-1 rounded-md border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-all flex-shrink-0 ${
+                  className={`px-3 py-1.5 rounded-md border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all flex-shrink-0 ${
                     isSelected ? 'border-sky-400 shadow-xs' : 'text-slate-200 hover:brightness-125'
                   }`}
                 >
@@ -270,8 +304,8 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
           </div>
         )}
 
-        <div className={`grid ${sectorTheme.gridColsClass} gap-1.5 pb-1`}>
-          {filteredProducts.map((p) => {
+        <div className={`grid ${sectorTheme.gridColsClass} gap-2 sm:gap-2.5 pb-1.5`}>
+          {visibleProducts.map((p) => {
             const isLowStock = p.stock <= p.minStockAlert;
             const metaText = formatCardMetadata(p);
 
@@ -429,17 +463,17 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                   backgroundColor: sectorTheme.cardBg,
                   borderColor: sectorTheme.cardBorder,
                 }}
-                className={`active:scale-[0.97] border rounded-lg p-1.5 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:border-sky-400/75 cursor-pointer transition-all text-left overflow-hidden`}
+                className={`active:scale-[0.97] border rounded-xl p-2 ${sectorTheme.cardMinHeightClass} flex flex-col justify-between relative shadow-sm hover:border-sky-400/75 cursor-pointer transition-all text-left overflow-hidden`}
               >
                 {/* Top Price & Stock Badges */}
-                <div className="relative z-10 flex items-start justify-between w-full -ml-1.5">
-                  <div className="flex flex-col items-start">
+                <div className="relative z-10 flex items-start justify-between gap-1.5 w-full">
+                  <div className="flex flex-col items-start gap-0.5">
                     <span
                       style={{
                         backgroundColor: sectorTheme.priceBadgeBg,
                         color: sectorTheme.priceBadgeText,
                       }}
-                      className="font-extrabold text-[11px] px-2 py-0.5 rounded-r-full leading-none tabular-nums shadow-sm"
+                      className="font-extrabold text-[11px] px-2 py-0.5 rounded-md leading-none tabular-nums shadow-sm"
                     >
                       {formatTR(p.price)} TL
                     </span>
@@ -452,7 +486,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                               color: sectorTheme.stockOkText,
                             }
                       }
-                      className={`mt-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-r-sm leading-none tabular-nums border border-l-0 ${
+                      className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-sm leading-none tabular-nums border ${
                         p.stock < 0 || isLowStock
                           ? 'bg-rose-950 text-rose-200 border-rose-500/60'
                           : 'border-[#1d4d96]'
@@ -462,11 +496,11 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-col items-end gap-0.5 mr-[-2px]">
+                  <div className="flex flex-col items-end gap-0.5">
                     {p.isWeighable && (
                       <span
                         title="Terazi Ürünü"
-                        className="bg-emerald-600 text-white text-[9px] font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
+                        className="bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
                       >
                         <ScaleIcon className="w-2.5 h-2.5" />
                         <span>{p.pluCode ? `PLU ${p.pluCode}` : 'KG'}</span>
@@ -479,7 +513,7 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                             ? 'IMEI / Seri Takipli'
                             : 'Seri Numarası Takipli'
                         }
-                        className="bg-sky-700 text-white text-[8px] font-bold px-1 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
+                        className="bg-sky-700 text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-sm flex items-center gap-0.5 leading-none"
                       >
                         <Cpu className="w-2.5 h-2.5" />
                         <span>SN</span>
@@ -491,30 +525,77 @@ export const PosCatalogPanel: React.FC<PosCatalogPanelProps> = ({
                 {/* Large Crisp Image Backdrop */}
                 <div
                   style={{ backgroundColor: sectorTheme.cardImageBackdrop }}
-                  className="w-full flex-1 min-h-[78px] max-h-[96px] my-1 flex items-center justify-center p-0 overflow-hidden rounded-md"
+                  className="w-full flex-1 min-h-[82px] max-h-[104px] my-1.5 flex items-center justify-center p-1 overflow-hidden rounded-lg"
                 >
                   {p.image ? (
-                    <img
-                      src={resolveProductImageUrl(p.image)}
-                      alt={p.name}
-                      referrerPolicy="no-referrer"
-                      className="w-[92%] h-[92%] object-contain scale-[1.04] pointer-events-none select-none"
-                      loading="lazy"
-                    />
+                    (() => {
+                      const resolvedSrc = resolveProductImageUrl(p.image);
+                      const isExternalPhoto = Boolean(
+                        resolvedSrc && /^https?:\/\//i.test(resolvedSrc)
+                      );
+                      return (
+                        <div
+                          className={`w-full h-full flex items-center justify-center overflow-hidden ${
+                            isExternalPhoto ? 'bg-white/95 rounded-md p-1 shadow-inner' : ''
+                          }`}
+                        >
+                          <img
+                            src={resolvedSrc}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                              if (fallback) fallback.style.display = 'flex';
+                            }}
+                            className={`${
+                              isExternalPhoto ? 'w-full h-full' : 'w-[90%] h-[90%]'
+                            } object-contain pointer-events-none select-none`}
+                            loading="lazy"
+                          />
+                          <div
+                            style={{ display: 'none' }}
+                            className="w-12 h-12 rounded bg-slate-800/80 border border-sky-400/25 items-center justify-center text-sky-300/70"
+                          >
+                            <Package className="w-6 h-6" />
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : (
-                    <div className="w-14 h-14 rounded bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                    <div className="w-14 h-14 rounded-lg bg-[#071836] border border-sky-400/20 flex items-center justify-center text-sky-300/50">
                       <Package className="w-7 h-7" />
                     </div>
                   )}
                 </div>
 
-                {/* Bottom Product Name */}
-                <div className="relative z-10 w-full text-center text-[11px] sm:text-xs font-bold text-slate-100 leading-tight line-clamp-1 pt-1 border-t border-[#143770]">
-                  {p.name}
+                {/* Bottom Brand + Product Name */}
+                <div className="relative z-10 w-full text-center pt-1.5 border-t border-[#143770] space-y-0.5">
+                  {p.brand && (
+                    <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-sky-300/90 leading-none truncate">
+                      {p.brand}
+                    </div>
+                  )}
+                  <div className="text-[11.5px] sm:text-xs font-bold text-slate-100 leading-tight line-clamp-1">
+                    {p.name}
+                  </div>
                 </div>
               </button>
             );
           })}
+
+          {remainingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                audioService.clickKey();
+                setVisibleLimit((prev) => prev + CATALOG_PAGE_SIZE);
+              }}
+              className="col-span-full bg-[#0b234d] hover:bg-[#11316b] border border-sky-500/40 rounded-lg py-3 px-4 text-center text-sky-200 text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              Daha Fazla Göster ({remainingCount} ürün daha)
+            </button>
+          )}
 
           {filteredProducts.length === 0 && (
             <div className="col-span-full bg-[#07142b] border border-[#163c78] rounded-lg p-8 text-center text-slate-400 text-xs font-semibold">

@@ -1,0 +1,127 @@
+name: Build Android APK (Capacitor)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android:
+    name: Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    env:
+      NODE_OPTIONS: "--max-old-space-size=4096"
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache npm & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-node22-gradle-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            android-node22-gradle-
+
+      - name: Install Web Dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund --include=optional || (npm cache clean --force && rm -rf node_modules && npm install --no-audit --no-fund --include=optional)
+          else
+            npm install --no-audit --no-fund --include=optional
+          fi
+
+      - name: Build Web Bundle (dist)
+        env:
+          VITE_API_BASE_URL: ${{ vars.TG_POS_API_BASE_URL || secrets.TG_POS_API_BASE_URL || '' }}
+        run: |
+          npm run build
+
+      - name: Install Capacitor CLI & Android Platform
+        run: |
+          npm install --no-save --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Initialize & Sync Android Project
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android Permissions & Cleartext LAN Support
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
+              sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+            fi
+          fi
+
+      - name: Build Debug APK with Gradle
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare Versioned APK Artifact
+        run: |
+          APP_VER=$(node -p "require('./package.json').version")
+          mkdir -p release-android
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-android/TG-POS-v${APP_VER}-debug.apk"
+          ls -lh release-android/
+
+      - name: Summarize Android Build
+        if: always()
+        run: |
+          echo "### Android APK Derleme Özeti" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Node: \`$(node -v)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Java: \`$(java -version 2>&1 | head -n 1)\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -d release-android ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            ls -lh release-android/ >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Hata: Android APK üretilemedi." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-android-apk
+          path: release-android/*.apk
+          if-no-files-found: error

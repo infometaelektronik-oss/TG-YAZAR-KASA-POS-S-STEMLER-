@@ -13,6 +13,7 @@ import {
 import { audioService } from '../../services/audioService';
 import { restartPosApplication } from '../../services/appRecoveryService';
 import { assistantEventBus } from '../../services/assistantEventBus';
+import { APP_VERSION } from '../../shared/appVersion';
 import { LicenseStatusSummary } from '../../types/pos';
 
 interface WelcomeScreenProps {
@@ -45,9 +46,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       data-testid="tg-welcome-screen"
       className={`${
         embedded ? 'h-full w-full' : 'h-screen w-screen'
-      } bg-[#020714] text-slate-100 flex items-center justify-center p-4 sm:p-6 lg:pr-[240px] overflow-y-auto select-none`}
+      } bg-[#020714] text-slate-100 flex items-center justify-center p-4 sm:p-6 lg:pl-[292px] overflow-y-auto select-none`}
     >
-      <div className="w-full max-w-4xl bg-[#0b1325] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <div className="relative z-20 w-full max-w-4xl bg-[#0b1325] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Brand Panel */}
         <div className="lg:col-span-5 bg-[#060c1a] border-b lg:border-b-0 lg:border-r border-slate-800 p-6 flex flex-col justify-between gap-6">
           <div className="flex items-center gap-3">
@@ -60,10 +61,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             />
             <div>
               <div className="text-[11px] font-mono uppercase tracking-[0.2em] text-sky-400">
-                Kurumsal Sürüm v7
+                Kurumsal Sürüm v {APP_VERSION}
               </div>
               <div className="text-base font-extrabold text-white tracking-tight">
-                TG YAZAR KASA POS
+                TG POS YAZAR KASA
               </div>
             </div>
           </div>

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
-import { getDb, runInTransaction } from '../db/connection.ts';
+import { getDb, runInTransaction, runWithTenantContext } from '../db/connection.ts';
 import { hashPassword, verifyPassword } from '../auth/authMiddleware.ts';
 import { buildOtpAuthUri, decryptForTenant, encryptForTenant, generateTotpSecret, verifyTotpToken } from '../security/cryptoEngine.ts';
+import { getRegistryDb, isValidIsolatedTenantId, resolveTenantInfo } from '../security/tenantManager.ts';
 import {
   getMachineFingerprint,
   hashLicenseKey,
@@ -11,6 +12,44 @@ import {
 } from './licenseService.ts';
 import type { LicensePlan } from './licenseCatalog.ts';
 import type { DatabaseSync } from '../db/sqliteAdapter.ts';
+
+export type ManagedUserRole = 'admin' | 'branch_manager' | 'cashier' | 'warehouse' | 'accounting';
+const VALID_USER_ROLES = new Set<ManagedUserRole>(['admin', 'branch_manager', 'cashier', 'warehouse', 'accounting']);
+
+export interface LicenseAccountInput {
+  username?: string;
+  fullName?: string;
+  password?: string;
+  businessName?: string;
+  role?: ManagedUserRole;
+  isActive?: boolean;
+  unlockAccount?: boolean;
+}
+
+export function resolveTenantIdByLicenseKey(rawKey: string, mainDb: DatabaseSync = getDb()): string | null {
+  try {
+    const keyHash = hashLicenseKey(rawKey);
+    const lic = mainDb
+      .prepare('SELECT bound_business_id FROM licenses WHERE key_hash = ? LIMIT 1')
+      .get(keyHash) as { bound_business_id?: string | null } | undefined;
+    if (lic?.bound_business_id && isValidIsolatedTenantId(lic.bound_business_id)) {
+      const info = resolveTenantInfo(lic.bound_business_id);
+      if (info) return info.tenantId;
+    }
+
+    const reg = getRegistryDb();
+    const row = reg
+      .prepare("SELECT tenant_id FROM tenants WHERE license_key_hash = ? AND status = 'active' LIMIT 1")
+      .get(keyHash) as { tenant_id?: string } | undefined;
+    if (row?.tenant_id && isValidIsolatedTenantId(row.tenant_id)) {
+      const info = resolveTenantInfo(row.tenant_id);
+      if (info) return info.tenantId;
+    }
+  } catch {
+    // ignore registry lookup failure
+  }
+  return null;
+}
 
 const EPHEMERAL_ADMIN_TOKEN_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -157,12 +196,40 @@ export function bootstrapAdminConsole(
   return { ok: true, token, username: cleanUser, totpSecret, otpAuthUri };
 }
 
+const adminLoginFailures = new Map<string, { count: number; lockedUntil: number }>();
+
+function recordAdminLoginFailure(key: string): { locked: boolean; lockedUntil: number } {
+  const now = Date.now();
+  if (adminLoginFailures.size > 500) {
+    for (const [k, v] of adminLoginFailures.entries()) {
+      if (v.lockedUntil > 0 && now > v.lockedUntil) adminLoginFailures.delete(k);
+    }
+  }
+  const prev = adminLoginFailures.get(key);
+  const count = (prev && (prev.lockedUntil === 0 || now > prev.lockedUntil) ? prev.count : 0) + 1;
+  const lockedUntil = count >= 5 ? now + 15 * 60_000 : 0;
+  adminLoginFailures.set(key, { count, lockedUntil });
+  return { locked: lockedUntil > now, lockedUntil };
+}
+
 export function loginAdminConsole(
   options: { username: string; passcode: string; totpCode?: string },
   db: DatabaseSync = getDb()
 ): { ok: true; token: string; username: string; totpEnabled: boolean } | { ok: false; status: number; error: string; requiresTotp?: boolean } {
   const cleanUser = normalizeAdminUsername(options.username);
   const asciiInputUser = normalizeAdminUsername(options.username, true);
+  const lockKey = asciiInputUser || cleanUser || '__admin__';
+  const now = Date.now();
+  const activeLock = adminLoginFailures.get(lockKey);
+  if (activeLock && activeLock.lockedUntil > now) {
+    const remainMin = Math.max(1, Math.ceil((activeLock.lockedUntil - now) / 60_000));
+    return {
+      ok: false,
+      status: 423,
+      error: `Çok fazla hatalı giriş denemesi nedeniyle yönetici girişi ${remainMin} dakika kilitlendi.`,
+    };
+  }
+
   const dbRows = db.prepare('SELECT * FROM admin_panel_credentials').all() as any[];
 
   if (dbRows.length > 0) {
@@ -174,6 +241,14 @@ export function loginAdminConsole(
     );
 
     if (!row || !verifyPassword(options.passcode, row.password_hash, row.password_salt)) {
+      const fail = recordAdminLoginFailure(lockKey);
+      if (fail.locked) {
+        return {
+          ok: false,
+          status: 423,
+          error: '5 kez hatalı yönetici parolası girildi. Giriş güvenliği nedeniyle 15 dakika kilitlendi.',
+        };
+      }
       return { ok: false, status: 401, error: 'Yönetici kullanıcı adı veya parola hatalı.' };
     }
 
@@ -183,15 +258,24 @@ export function loginAdminConsole(
       }
       const secret = decryptForTenant(row.totp_secret_enc, 'admin-console');
       if (!verifyTotpToken(secret, options.totpCode)) {
+        const fail = recordAdminLoginFailure(lockKey);
+        if (fail.locked) {
+          return {
+            ok: false,
+            status: 423,
+            error: '5 kez hatalı 2FA doğrulama kodu girildi. Giriş 15 dakika kilitlendi.',
+          };
+        }
         return { ok: false, status: 401, error: '2FA doğrulama kodu geçersiz.', requiresTotp: true };
       }
     }
 
+    adminLoginFailures.delete(lockKey);
     const token = signAdminConsoleToken({
       adminId: row.id,
       username: row.username,
       sessionVersion: Number(row.session_version || 1),
-      exp: Date.now() + 8 * 60 * 60 * 1000,
+      exp: now + 8 * 60 * 60 * 1000,
     });
 
     return { ok: true, token, username: row.username, totpEnabled: Boolean(row.totp_enabled) };
@@ -209,17 +293,27 @@ export function loginAdminConsole(
       asciiInputUser === normalizeAdminUsername(rawEnvUser, true);
     const passOk = a.length === b.length && crypto.timingSafeEqual(a, b);
     if (!userOk || !passOk) {
+      const fail = recordAdminLoginFailure(lockKey);
+      if (fail.locked) {
+        return {
+          ok: false,
+          status: 423,
+          error: '5 kez hatalı yönetici bilgisi girildi. Giriş güvenliği nedeniyle 15 dakika kilitlendi.',
+        };
+      }
       return { ok: false, status: 401, error: 'Yönetici konsolu kimlik bilgileri hatalı.' };
     }
+    adminLoginFailures.delete(lockKey);
     const token = signAdminConsoleToken({
       adminId: 'env-admin',
       username: rawEnvUser,
       sessionVersion: 1,
-      exp: Date.now() + 8 * 60 * 60 * 1000,
+      exp: now + 8 * 60 * 60 * 1000,
     });
     return { ok: true, token, username: rawEnvUser, totpEnabled: false };
   }
 
+  recordAdminLoginFailure(lockKey);
   return { ok: false, status: 401, error: 'Yönetici kullanıcı adı veya parola hatalı.' };
 }
 
@@ -323,40 +417,121 @@ export function listAdminLicenses(
     sql += ' AND plan = ?';
     params.push(filters.plan);
   }
-  if (filters.search && filters.search.trim()) {
-    const q = `%${filters.search.trim().toLowerCase()}%`;
-    sql += ` AND (LOWER(id) LIKE ? OR LOWER(key_hint) LIKE ? OR LOWER(COALESCE(bound_username,'')) LIKE ? OR LOWER(COALESCE(customer_name,'')) LIKE ? OR LOWER(COALESCE(notes,'')) LIKE ?)`;
-    params.push(q, q, q, q, q);
-  }
   sql += ' ORDER BY created_at DESC LIMIT 300';
 
   const rows = db.prepare(sql).all(...params) as any[];
   const getBindings = db.prepare(
     'SELECT id, machine_fingerprint, device_name, os_platform, os_arch, last_seen_at, created_at FROM license_device_bindings WHERE license_id = ? ORDER BY last_seen_at DESC'
   );
+  const getMainUserById = db.prepare(
+    'SELECT id, username, full_name, role, business_id, is_active, locked_until, failed_attempts, last_login_at FROM users WHERE id = ? LIMIT 1'
+  );
+  const getMainUserByLicense = db.prepare(
+    'SELECT id, username, full_name, role, business_id, is_active, locked_until, failed_attempts, last_login_at FROM users WHERE license_id = ? ORDER BY created_at ASC LIMIT 1'
+  );
+  const getMainBizName = db.prepare('SELECT name FROM businesses WHERE id = ? LIMIT 1');
 
-  return rows.map((r) => ({
-    id: r.id,
-    keyHint: r.key_hint,
-    plan: r.plan as LicensePlan,
-    status: r.status as LicenseStatus,
-    customerName: r.customer_name || null,
-    boundUserId: r.bound_user_id || null,
-    boundUsername: r.bound_username || null,
-    boundBusinessId: r.bound_business_id || null,
-    boundPlatform: r.bound_platform || null,
-    machineFingerprint: r.machine_fingerprint || null,
-    maxActivations: Number(r.max_activations ?? 1),
-    activationCount: Number(r.activation_count ?? 0),
-    activatedAt: r.activated_at ? Number(r.activated_at) : null,
-    expiresAt: r.expires_at ? Number(r.expires_at) : null,
-    lastVerifiedAt: r.last_verified_at ? Number(r.last_verified_at) : null,
-    suspendedReason: r.suspended_reason || null,
-    notes: r.notes || null,
-    createdAt: Number(r.created_at),
-    updatedAt: Number(r.updated_at),
-    bindings: getBindings.all(r.id),
-  }));
+  const enriched = rows.map((r) => {
+    let userRow: any = null;
+    let businessName: string | null = null;
+    const isIsolated = Boolean(r.bound_business_id && isValidIsolatedTenantId(r.bound_business_id));
+
+    if (isIsolated) {
+      const tenantInfo = resolveTenantInfo(r.bound_business_id);
+      if (tenantInfo) {
+        try {
+          const tenantDetail = runWithTenantContext(
+            { tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath },
+            () => {
+              const tdb = getDb();
+              const tu = r.bound_user_id
+                ? tdb
+                    .prepare(
+                      'SELECT id, username, full_name, role, business_id, is_active, locked_until, failed_attempts, last_login_at FROM users WHERE id = ? LIMIT 1'
+                    )
+                    .get(r.bound_user_id)
+                : tdb
+                    .prepare(
+                      'SELECT id, username, full_name, role, business_id, is_active, locked_until, failed_attempts, last_login_at FROM users WHERE license_id = ? ORDER BY created_at ASC LIMIT 1'
+                    )
+                    .get(r.id);
+              const tb = tdb
+                .prepare('SELECT name FROM businesses WHERE id = ? LIMIT 1')
+                .get(tenantInfo.tenantId) as { name?: string } | undefined;
+              return { tu: tu || null, bizName: tb?.name || null };
+            }
+          );
+          userRow = tenantDetail.tu;
+          businessName = tenantDetail.bizName;
+        } catch {
+          // ignore unreadable tenant DB during directory listing
+        }
+      }
+    } else {
+      userRow = r.bound_user_id ? getMainUserById.get(r.bound_user_id) : getMainUserByLicense.get(r.id);
+      if (userRow?.business_id) {
+        const b = getMainBizName.get(userRow.business_id) as { name?: string } | undefined;
+        businessName = b?.name || null;
+      }
+    }
+
+    return {
+      id: r.id,
+      keyHint: r.key_hint,
+      plan: r.plan as LicensePlan,
+      status: r.status as LicenseStatus,
+      customerName: r.customer_name || null,
+      contactPhone: r.contact_phone || null,
+      contactEmail: r.contact_email || null,
+      boundUserId: r.bound_user_id || userRow?.id || null,
+      boundUsername: r.bound_username || userRow?.username || null,
+      boundUserFullName: userRow?.full_name || null,
+      boundUserRole: (userRow?.role || null) as ManagedUserRole | null,
+      boundUserIsActive: userRow ? Boolean(Number(userRow.is_active ?? 1)) : null,
+      boundUserLockedUntil: userRow?.locked_until ? Number(userRow.locked_until) : null,
+      boundUserFailedAttempts: userRow ? Number(userRow.failed_attempts ?? 0) : 0,
+      boundUserLastLoginAt: userRow?.last_login_at ? Number(userRow.last_login_at) : null,
+      boundBusinessId: r.bound_business_id || null,
+      boundBusinessName: businessName,
+      isIsolatedTenant: isIsolated,
+      boundPlatform: r.bound_platform || null,
+      machineFingerprint: r.machine_fingerprint || null,
+      maxActivations: Number(r.max_activations ?? 1),
+      activationCount: Number(r.activation_count ?? 0),
+      activatedAt: r.activated_at ? Number(r.activated_at) : null,
+      expiresAt: r.expires_at ? Number(r.expires_at) : null,
+      lastVerifiedAt: r.last_verified_at ? Number(r.last_verified_at) : null,
+      suspendedReason: r.suspended_reason || null,
+      notes: r.notes || null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      bindings: getBindings.all(r.id),
+    };
+  });
+
+  if (filters.search && filters.search.trim()) {
+    const q = filters.search.trim().toLocaleLowerCase('tr-TR');
+    return enriched.filter((item) => {
+      const hay = [
+        item.id,
+        item.keyHint,
+        item.customerName,
+        item.contactPhone,
+        item.contactEmail,
+        item.boundUsername,
+        item.boundUserFullName,
+        item.boundBusinessName,
+        item.boundBusinessId,
+        item.notes,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase('tr-TR');
+      return hay.includes(q);
+    });
+  }
+
+  return enriched;
 }
 
 export function generateOfficialLicenses(
@@ -364,6 +539,8 @@ export function generateOfficialLicenses(
     count: number;
     plan: LicensePlan;
     customerName?: string;
+    contactPhone?: string;
+    contactEmail?: string;
     notes?: string;
     maxActivations?: number;
     expiresInDays?: number | null;
@@ -381,9 +558,9 @@ export function generateOfficialLicenses(
   const created: Array<{ id: string; rawKey: string; keyHint: string; plan: LicensePlan; expiresAt: number | null }> = [];
   const ins = db.prepare(
     `INSERT INTO licenses (
-      id, key_hash, key_hint, plan, status, customer_name, max_activations, activation_count,
-      expires_at, notes, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'available', ?, ?, 0, ?, ?, ?, ?)`
+      id, key_hash, key_hint, plan, status, customer_name, contact_phone, contact_email,
+      max_activations, activation_count, expires_at, notes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'available', ?, ?, ?, ?, 0, ?, ?, ?, ?)`
   );
 
   runInTransaction(() => {
@@ -402,6 +579,8 @@ export function generateOfficialLicenses(
         keyHint,
         options.plan,
         options.customerName || null,
+        options.contactPhone || null,
+        options.contactEmail || null,
         maxActivations,
         expiresAt,
         options.notes || null,
@@ -421,6 +600,8 @@ export function updateAdminLicense(
     status?: LicenseStatus;
     plan?: LicensePlan;
     customerName?: string | null;
+    contactPhone?: string | null;
+    contactEmail?: string | null;
     notes?: string | null;
     maxActivations?: number;
     expiresAt?: number | null;
@@ -428,15 +609,345 @@ export function updateAdminLicense(
   },
   db: DatabaseSync = getDb()
 ): boolean {
-  const existing = db.prepare('SELECT id FROM licenses WHERE id = ?').get(licenseId);
-  if (!existing) return false;
+  const res = updateAdminLicenseFull(licenseId, patch, db);
+  return res.ok;
+}
+
+function syncLicenseStateToIsolatedTenant(
+  tenantId: string,
+  licenseRow: {
+    id: string;
+    key_hash: string;
+    status: string;
+    plan: string;
+    max_activations: number;
+    expires_at: number | null;
+    suspended_reason: string | null;
+    customer_name: string | null;
+    bound_username: string | null;
+    contact_phone: string | null;
+    contact_email: string | null;
+  },
+  businessName?: string | null
+): void {
+  const tenantInfo = resolveTenantInfo(tenantId);
+  if (!tenantInfo) return;
+  try {
+    runWithTenantContext({ tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath }, () => {
+      const tdb = getDb();
+      const now = Date.now();
+      tdb
+        .prepare(
+          `UPDATE licenses
+           SET status = ?, plan = ?, max_activations = ?, expires_at = ?, suspended_reason = ?,
+               customer_name = ?, contact_phone = ?, contact_email = ?, bound_username = ?, updated_at = ?
+           WHERE id = ? OR key_hash = ?`
+        )
+        .run(
+          licenseRow.status,
+          licenseRow.plan,
+          licenseRow.max_activations,
+          licenseRow.expires_at,
+          licenseRow.suspended_reason,
+          licenseRow.customer_name,
+          licenseRow.contact_phone,
+          licenseRow.contact_email,
+          licenseRow.bound_username,
+          now,
+          licenseRow.id,
+          licenseRow.key_hash
+        );
+      if (businessName && businessName.trim()) {
+        tdb.prepare('UPDATE businesses SET name = ?, updated_at = ? WHERE id = ?').run(
+          businessName.trim(),
+          now,
+          tenantInfo.tenantId
+        );
+      }
+    });
+  } catch {
+    // ignore isolated tenant sync errors so main DB update stays durable
+  }
+}
+
+export function updateAdminLicenseFull(
+  licenseId: string,
+  patch: {
+    status?: LicenseStatus;
+    plan?: LicensePlan;
+    customerName?: string | null;
+    contactPhone?: string | null;
+    contactEmail?: string | null;
+    notes?: string | null;
+    maxActivations?: number;
+    expiresAt?: number | null;
+    suspendedReason?: string | null;
+    account?: LicenseAccountInput;
+  },
+  db: DatabaseSync = getDb()
+): { ok: true; username?: string | null; userId?: string | null; status: LicenseStatus } | { ok: false; statusCode: number; error: string } {
+  const existing = db.prepare('SELECT * FROM licenses WHERE id = ?').get(licenseId) as any;
+  if (!existing) {
+    return { ok: false, statusCode: 404, error: 'Lisans bulunamadı.' };
+  }
+
+  const account = patch.account;
+  let cleanUsername: string | undefined;
+  let cleanFullName: string | undefined;
+  let cleanPassword: string | undefined;
+  let cleanRole: ManagedUserRole | undefined;
+  let cleanBusinessName: string | undefined;
+
+  if (account) {
+    if (account.username !== undefined && account.username.trim() !== '') {
+      const candidate = account.username.trim().toLowerCase();
+      if (candidate.length < 3 || candidate.length > 40 || !/^[a-zA-Z0-9._-]+$/.test(candidate)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'Kullanıcı adı 3-40 karakter olmalı ve yalnızca harf, rakam, . _ - içerebilir.',
+        };
+      }
+      cleanUsername = candidate;
+    }
+    if (account.fullName !== undefined && account.fullName.trim() !== '') {
+      cleanFullName = account.fullName.trim().slice(0, 80);
+    }
+    if (account.password !== undefined && account.password !== '') {
+      if (account.password.length < 6 || account.password.length > 120) {
+        return { ok: false, statusCode: 400, error: 'Müşteri şifresi en az 6 karakter olmalıdır.' };
+      }
+      cleanPassword = account.password;
+    }
+    if (account.role !== undefined) {
+      if (!VALID_USER_ROLES.has(account.role)) {
+        return { ok: false, statusCode: 400, error: 'Geçersiz kullanıcı rolü.' };
+      }
+      cleanRole = account.role;
+    }
+    if (account.businessName !== undefined && account.businessName.trim() !== '') {
+      cleanBusinessName = account.businessName.trim().slice(0, 120);
+    }
+  }
+
+  const now = Date.now();
+  const isIsolated = Boolean(existing.bound_business_id && isValidIsolatedTenantId(existing.bound_business_id));
+  let resultUserId: string | null = existing.bound_user_id || null;
+  let resultUsername: string | null = existing.bound_username || null;
+  let effectiveStatus: LicenseStatus = (patch.status || existing.status || 'available') as LicenseStatus;
+
+  if (isIsolated && account) {
+    const tenantInfo = resolveTenantInfo(existing.bound_business_id);
+    if (!tenantInfo) {
+      return { ok: false, statusCode: 404, error: 'Bağlı izole işletme veritabanı bulunamadı.' };
+    }
+
+    const tenantUpdate = runWithTenantContext(
+      { tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath },
+      (): { ok: true; userId: string; username: string } | { ok: false; statusCode: number; error: string } => {
+        const tdb = getDb();
+        let targetUser = existing.bound_user_id
+          ? (tdb.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(existing.bound_user_id) as any)
+          : (tdb.prepare('SELECT * FROM users WHERE license_id = ? ORDER BY created_at ASC LIMIT 1').get(licenseId) as any);
+
+        if (!targetUser) {
+          if (!cleanUsername || !cleanPassword) {
+            return {
+              ok: false,
+              statusCode: 400,
+              error: 'Yeni müşteri hesabı oluşturmak için kullanıcı adı ve en az 6 karakterli şifre zorunludur.',
+            };
+          }
+          const dup = tdb.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername);
+          if (dup) {
+            return { ok: false, statusCode: 409, error: 'Bu kullanıcı adı bu işletmede zaten kullanılıyor.' };
+          }
+          const { hash, salt } = hashPassword(cleanPassword);
+          const newUserId = `usr-adm-${now}-${crypto.randomBytes(2).toString('hex')}`;
+          const finalFull = cleanFullName || patch.customerName || existing.customer_name || cleanUsername;
+          const finalRole = cleanRole || 'admin';
+          tdb
+            .prepare(
+              `INSERT INTO users (
+                id, business_id, branch_id, username, full_name, role,
+                password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+              ) VALUES (?, ?, 'br-main', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+            )
+            .run(
+              newUserId,
+              tenantInfo.tenantId,
+              cleanUsername,
+              finalFull,
+              finalRole,
+              hash,
+              salt,
+              licenseId,
+              account.isActive === false ? 0 : 1,
+              now,
+              now
+            );
+          return { ok: true, userId: newUserId, username: cleanUsername };
+        }
+
+        const nextUsername = cleanUsername || targetUser.username;
+        if (nextUsername !== targetUser.username) {
+          const dup = tdb
+            .prepare('SELECT id FROM users WHERE username = ? AND id != ?')
+            .get(nextUsername, targetUser.id);
+          if (dup) {
+            return { ok: false, statusCode: 409, error: 'Bu kullanıcı adı zaten başka bir hesaba ait.' };
+          }
+        }
+
+        const sets: string[] = ['username = ?', 'updated_at = ?'];
+        const uParams: any[] = [nextUsername, now];
+
+        if (cleanFullName !== undefined) {
+          sets.push('full_name = ?');
+          uParams.push(cleanFullName);
+        }
+        if (cleanRole !== undefined) {
+          sets.push('role = ?');
+          uParams.push(cleanRole);
+        }
+        if (account.isActive !== undefined) {
+          sets.push('is_active = ?');
+          uParams.push(account.isActive ? 1 : 0);
+          if (!account.isActive) {
+            sets.push('session_version = session_version + 1');
+          }
+        }
+        if (cleanPassword !== undefined) {
+          const { hash, salt } = hashPassword(cleanPassword);
+          sets.push('password_hash = ?', 'password_salt = ?', 'session_version = session_version + 1', 'failed_attempts = 0', 'locked_until = NULL');
+          uParams.push(hash, salt);
+        } else if (account.unlockAccount) {
+          sets.push('failed_attempts = 0', 'locked_until = NULL');
+        }
+        sets.push('license_id = ?');
+        uParams.push(licenseId);
+        uParams.push(targetUser.id);
+
+        tdb.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...uParams);
+        return { ok: true, userId: targetUser.id, username: nextUsername };
+      }
+    );
+
+    if (!tenantUpdate.ok) {
+      return tenantUpdate;
+    }
+    resultUserId = tenantUpdate.userId;
+    resultUsername = tenantUpdate.username;
+    if (patch.status === undefined && existing.status === 'available') {
+      effectiveStatus = 'active';
+    }
+  } else if (!isIsolated && account) {
+    const accountRes = (() => {
+      let targetUser = existing.bound_user_id
+        ? (db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(existing.bound_user_id) as any)
+        : (db.prepare('SELECT * FROM users WHERE license_id = ? ORDER BY created_at ASC LIMIT 1').get(licenseId) as any);
+
+      if (!targetUser && !cleanUsername && !cleanPassword && !cleanFullName && !cleanRole && account.isActive === undefined && !account.unlockAccount) {
+        return { ok: true as const, userId: null, username: null, touched: false };
+      }
+
+      if (!targetUser) {
+        if (!cleanUsername || !cleanPassword) {
+          return {
+            ok: false as const,
+            statusCode: 400,
+            error: 'Yeni müşteri hesabı oluşturmak için kullanıcı adı ve en az 6 karakterli şifre zorunludur.',
+          };
+        }
+        const dup = db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername);
+        if (dup) {
+          return { ok: false as const, statusCode: 409, error: 'Bu kullanıcı adı sistemde zaten kayıtlı.' };
+        }
+        const { hash, salt } = hashPassword(cleanPassword);
+        const newUserId = `usr-adm-${now}-${crypto.randomBytes(2).toString('hex')}`;
+        const finalFull = cleanFullName || patch.customerName || existing.customer_name || cleanUsername;
+        const finalRole = cleanRole || 'admin';
+        db.prepare(
+          `INSERT INTO users (
+            id, business_id, branch_id, username, full_name, role,
+            password_hash, password_salt, license_id, is_active, session_version, created_at, updated_at
+          ) VALUES (?, 'biz-default', 'br-main', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ).run(
+          newUserId,
+          cleanUsername,
+          finalFull,
+          finalRole,
+          hash,
+          salt,
+          licenseId,
+          account.isActive === false ? 0 : 1,
+          now,
+          now
+        );
+        return { ok: true as const, userId: newUserId, username: cleanUsername, touched: true };
+      }
+
+      const nextUsername = cleanUsername || targetUser.username;
+      if (nextUsername !== targetUser.username) {
+        const dup = db
+          .prepare('SELECT id FROM users WHERE username = ? AND id != ?')
+          .get(nextUsername, targetUser.id);
+        if (dup) {
+          return { ok: false as const, statusCode: 409, error: 'Bu kullanıcı adı zaten başka bir hesaba ait.' };
+        }
+      }
+
+      const sets: string[] = ['username = ?', 'updated_at = ?'];
+      const uParams: any[] = [nextUsername, now];
+
+      if (cleanFullName !== undefined) {
+        sets.push('full_name = ?');
+        uParams.push(cleanFullName);
+      }
+      if (cleanRole !== undefined) {
+        sets.push('role = ?');
+        uParams.push(cleanRole);
+      }
+      if (account.isActive !== undefined) {
+        sets.push('is_active = ?');
+        uParams.push(account.isActive ? 1 : 0);
+        if (!account.isActive) {
+          sets.push('session_version = session_version + 1');
+        }
+      }
+      if (cleanPassword !== undefined) {
+        const { hash, salt } = hashPassword(cleanPassword);
+        sets.push('password_hash = ?', 'password_salt = ?', 'session_version = session_version + 1', 'failed_attempts = 0', 'locked_until = NULL');
+        uParams.push(hash, salt);
+      } else if (account.unlockAccount) {
+        sets.push('failed_attempts = 0', 'locked_until = NULL');
+      }
+      sets.push('license_id = ?');
+      uParams.push(licenseId);
+      uParams.push(targetUser.id);
+
+      db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...uParams);
+      return { ok: true as const, userId: targetUser.id, username: nextUsername, touched: true };
+    })();
+
+    if (!accountRes.ok) {
+      return accountRes;
+    }
+    if (accountRes.touched) {
+      resultUserId = accountRes.userId;
+      resultUsername = accountRes.username;
+      if (patch.status === undefined && existing.status === 'available') {
+        effectiveStatus = 'active';
+      }
+    }
+  }
 
   const fields: string[] = [];
   const params: any[] = [];
 
-  if (patch.status !== undefined) {
+  if (patch.status !== undefined || effectiveStatus !== existing.status) {
     fields.push('status = ?');
-    params.push(patch.status);
+    params.push(effectiveStatus);
   }
   if (patch.plan !== undefined) {
     fields.push('plan = ?');
@@ -445,6 +956,14 @@ export function updateAdminLicense(
   if (patch.customerName !== undefined) {
     fields.push('customer_name = ?');
     params.push(patch.customerName);
+  }
+  if (patch.contactPhone !== undefined) {
+    fields.push('contact_phone = ?');
+    params.push(patch.contactPhone);
+  }
+  if (patch.contactEmail !== undefined) {
+    fields.push('contact_email = ?');
+    params.push(patch.contactEmail);
   }
   if (patch.notes !== undefined) {
     fields.push('notes = ?');
@@ -462,13 +981,44 @@ export function updateAdminLicense(
     fields.push('suspended_reason = ?');
     params.push(patch.suspendedReason);
   }
+  if (resultUserId !== existing.bound_user_id) {
+    fields.push('bound_user_id = ?');
+    params.push(resultUserId);
+  }
+  if (resultUsername !== existing.bound_username) {
+    fields.push('bound_username = ?');
+    params.push(resultUsername);
+  }
+  if (!isIsolated && resultUserId && !existing.bound_business_id) {
+    fields.push('bound_business_id = ?');
+    params.push('biz-default');
+  }
+  if (resultUserId && !existing.activated_at && effectiveStatus === 'active') {
+    fields.push('activated_at = ?');
+    params.push(now);
+  }
 
-  if (fields.length === 0) return true;
-  fields.push('updated_at = ?');
-  params.push(Date.now(), licenseId);
+  if (fields.length > 0) {
+    fields.push('updated_at = ?');
+    params.push(now, licenseId);
+    db.prepare(`UPDATE licenses SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+  }
 
-  const res = db.prepare(`UPDATE licenses SET ${fields.join(', ')} WHERE id = ?`).run(...params);
-  return res.changes > 0;
+  const updatedRow = db.prepare('SELECT * FROM licenses WHERE id = ?').get(licenseId) as any;
+  if (isIsolated && updatedRow) {
+    syncLicenseStateToIsolatedTenant(
+      existing.bound_business_id,
+      updatedRow,
+      cleanBusinessName || patch.customerName || undefined
+    );
+  }
+
+  return {
+    ok: true,
+    userId: resultUserId,
+    username: resultUsername,
+    status: (updatedRow?.status || effectiveStatus) as LicenseStatus,
+  };
 }
 
 export function unbindLicenseDevice(

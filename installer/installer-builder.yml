@@ -1,0 +1,33 @@
+appId: com.tgpos.yazarkasa.installer
+productName: TG POS Yazar Kasa Setup
+copyright: Copyright © 2026 TG Bilişim
+directories:
+  output: installer/dist
+  buildResources: build
+files:
+  - installer/main.cjs
+  - installer/preload.cjs
+  - installer/slides-config.json
+  - installer/ui/**/*
+  - build/icon.ico
+  - build/icon.png
+  - public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png
+  - public/assets/aistudio/tg-logo-seffaf_8af6fcf2.png
+  - package.json
+  - "!**/node_modules/**/*"
+asar: true
+extraMetadata:
+  main: installer/main.cjs
+extraResources:
+  - from: installer/payload/app-win-x64.zip
+    to: app.asar.unpacked/installer/payload/app-win-x64.zip
+win:
+  icon: build/icon.ico
+  verifyUpdateCodeSignature: false
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: portable
+      arch:
+        - x64
+portable:
+  artifactName: "TG-POS-${version}-win-${arch}-setup.${ext}"

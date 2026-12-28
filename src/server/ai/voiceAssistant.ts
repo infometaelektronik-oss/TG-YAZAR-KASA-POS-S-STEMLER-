@@ -468,3 +468,51 @@ export async function askPosAssistantChat(options: {
     actionRoute: route,
   };
 }
+
+export const PUBLIC_HELPER_PHRASES = {
+  login_greeting:
+    'Hoş geldiniz! Müşteri girişi için kullanıcı adınızı, şifrenizi ve lisans anahtarınızı girin. İşletme adı alanı isteğe bağlıdır. Takıldığınız yerde bana sorabilirsiniz.',
+  register_greeting:
+    'Hoş geldiniz! İlk kez giriş yapıyorsanız işletme adınızı, kullanıcı adınızı, şifrenizi ve lisans anahtarınızı girerek hesabınızı hemen oluşturabilirsiniz. Yardım için bana sorabilirsiniz.',
+  welcome_greeting:
+    "Hoş geldin! Ben TG AI asistanın. İşletme kurulum adımlarını beraber kolayca yapalım; başlamak için 'Kuruluma Başla' butonuna basabilirsin.",
+  faq_business_name:
+    'İşletme Adı alanı isteğe bağlıdır. Tek şube kullanıyorsanız boş bırakabilirsiniz; birden fazla işletmeniz varsa kendi işletme adınızı (örneğin Yılmaz Market) yazarak giriş yapabilirsiniz.',
+  faq_license_key:
+    'Lisans anahtarınız TGPOS-XXXX-XXXX-XXXX-XXXX biçimindedir. Satın alma sonrası size verilen anahtarı eksiksiz yapıştırın. Hata alırsanız anahtarı kopyalarken başında veya sonunda boşluk olmadığından emin olun.',
+  faq_password_lock:
+    '5 kez hatalı şifre girildiğinde güvenlik için hesap 15 dakika kilitlenir. Şifrenizi unuttuysanız veya kilidi hemen açtırmak istiyorsanız teknik destek yöneticiniz uzaktan panelden şifrenizi sıfırlayıp kilidi açabilir.',
+  faq_first_register:
+    'Hesabınız henüz yoksa "İlk Kayıt & Aktivasyon" sekmesine geçip kullanıcı adınızı, şifrenizi (en az 6 karakter) ve lisans anahtarınızı girerek mağazanızı saniyeler içinde açabilirsiniz.',
+  faq_server_url:
+    'Android veya harici Windows cihazdan bağlanıyorsanız formun üstündeki "Sunucu Bağlantısı" bölümüne merkezi sunucu adresini yazıp Test Et ve Kaydet butonuna basın.',
+  faq_default:
+    'Giriş için Kullanıcı Adı, Şifre ve TGPOS lisans anahtarınızı girmeniz yeterlidir. İşletme Adı isteğe bağlıdır. Yeni müşteriyseniz üstteki "İlk Kayıt" bölümünden hesabınızı oluşturabilir veya destek yöneticinizden yardım isteyebilirsiniz.',
+} as const;
+
+export type PublicHelperPhraseKey = keyof typeof PUBLIC_HELPER_PHRASES;
+
+let prewarmStarted = false;
+export function prewarmCoreAssistantVoices(): void {
+  if (prewarmStarted) return;
+  prewarmStarted = true;
+  if (!getV1BetaAiClient()) return;
+
+  const coreKeys: PublicHelperPhraseKey[] = [
+    'login_greeting',
+    'register_greeting',
+    'welcome_greeting',
+  ];
+
+  // Warm sequentially in the background so startup never blocks or bursts API quota
+  void (async () => {
+    for (const key of coreKeys) {
+      try {
+        await synthesizeAssistantVoice(PUBLIC_HELPER_PHRASES[key], 'Kore');
+      } catch {
+        break;
+      }
+    }
+  })();
+}
+

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { getDb, runInTransaction } from '../db/connection.ts';
-import { LicensePlan, OFFICIAL_LICENSE_CATALOG } from './licenseCatalog.ts';
+import { type LicensePlan, OFFICIAL_LICENSE_CATALOG } from './licenseCatalog.ts';
 import type { DatabaseSync } from '../db/sqliteAdapter.ts';
 
 export type LicenseStatus = 'available' | 'active' | 'suspended' | 'revoked';

@@ -2,37 +2,81 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Volume2, VolumeX, FastForward, ShieldCheck } from 'lucide-react';
 import { audioService } from '../../services/audioService';
 import { assistantEventBus } from '../../services/assistantEventBus';
+import { APP_VERSION } from '../../shared/appVersion';
 
 interface SplashScreenProps {
   onComplete: () => void;
 }
 
+const OPENING_LOGO_AUDIO_SRC = '/assets/aistudio/universfield-clean-logo-reveal-139678_42622cd3.mp3';
+
 const BOOT_STEPS = [
-  { t: 30, pct: 28, text: 'GÜVENLİ ÖDEME ÇEKİRDEĞİ BAŞLATILIYOR...' },
-  { t: 420, pct: 62, text: 'GİB / E-BELGE & MALİ MÜHÜR DOĞRULANIYOR...' },
-  { t: 920, pct: 90, text: 'DONANIM & ÖKC TERMİNAL ARAYÜZÜ HAZIRLANIYOR...' },
-  { t: 1380, pct: 100, text: 'SİSTEM HAZIR • TG YAZAR KASA POS' },
+  { pct: 0, text: 'GÜVENLİ ÖDEME ÇEKİRDEĞİ BAŞLATILIYOR...' },
+  { pct: 32, text: 'GİB / E-BELGE & MALİ MÜHÜR DOĞRULANIYOR...' },
+  { pct: 68, text: 'DONANIM & ÖKC TERMİNAL ARAYÜZÜ HAZIRLANIYOR...' },
+  { pct: 92, text: 'SİSTEM HAZIR • TG YAZAR KASA POS' },
 ];
+
+function getStepTextForProgress(pct: number): string {
+  for (let i = BOOT_STEPS.length - 1; i >= 0; i--) {
+    if (pct >= BOOT_STEPS[i].pct) return BOOT_STEPS[i].text;
+  }
+  return BOOT_STEPS[0].text;
+}
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoCardRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const finishedRef = useRef(false);
+  const audioStartedRef = useRef(false);
 
-  const [progress, setProgress] = useState(28);
+  const [progress, setProgress] = useState(8);
   const [statusText, setStatusText] = useState(BOOT_STEPS[0].text);
   const [exiting, setExiting] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(audioService.enabled);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   const finishSplash = useCallback(() => {
     assistantEventBus.unlockAudioSync();
     if (finishedRef.current) return;
     finishedRef.current = true;
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.pause();
+      } catch {
+        // ignore
+      }
+    }
+    setProgress(100);
+    setStatusText(BOOT_STEPS[BOOT_STEPS.length - 1].text);
     setExiting(true);
     window.setTimeout(() => {
       onComplete();
-    }, 260);
+    }, 280);
   }, [onComplete]);
+
+  const tryPlayLogoAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || finishedRef.current || !audioService.enabled) return;
+    audio.muted = false;
+    audio.volume = 0.92;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          audioStartedRef.current = true;
+          setAudioBlocked(false);
+        })
+        .catch(() => {
+          setAudioBlocked(true);
+        });
+    } else {
+      audioStartedRef.current = true;
+      setAudioBlocked(false);
+    }
+  }, []);
 
   // Lightweight GPU-friendly particle network canvas
   useEffect(() => {
@@ -137,45 +181,83 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
     };
   }, [exiting]);
 
-  // 4-stage boot sequence & audio cues
+  // Opening logo music playback synced with splash progress & clean exit
   useEffect(() => {
     finishedRef.current = false;
-    const timers: number[] = [];
+    audioStartedRef.current = false;
 
-    if (audioService.enabled) {
-      audioService.playSplashBootSound();
+    const audio = audioRef.current;
+    if (audio) {
+      audio.currentTime = 0;
+      audio.muted = !audioService.enabled;
     }
 
-    BOOT_STEPS.forEach((step, idx) => {
-      timers.push(
-        window.setTimeout(() => {
-          setProgress(step.pct);
-          setStatusText(step.text);
-          if (idx === BOOT_STEPS.length - 1 && audioService.enabled) {
-            audioService.playSplashReadyBeep();
-          }
-        }, step.t)
-      );
-    });
+    if (audioService.enabled) {
+      tryPlayLogoAudio();
+    }
 
-    timers.push(
-      window.setTimeout(() => {
-        finishSplash();
-      }, 1680)
-    );
+    // Unlock and start audio on the first gesture if autoplay was blocked
+    const onFirstGesture = () => {
+      assistantEventBus.unlockAudioSync();
+      if (!audioStartedRef.current && audioService.enabled) {
+        tryPlayLogoAudio();
+      }
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true });
+    window.addEventListener('keydown', onFirstGesture, { passive: true, once: true });
+
+    // Smooth visual progress fallback if audio autoplay is blocked or muted
+    const fallbackStart = Date.now();
+    const fallbackDurationMs = 4600;
+    const tickId = window.setInterval(() => {
+      if (finishedRef.current) return;
+      const el = audioRef.current;
+      if (el && !el.paused && el.duration && Number.isFinite(el.duration) && el.duration > 0) {
+        const pct = Math.min(99, Math.max(8, Math.round((el.currentTime / el.duration) * 100)));
+        setProgress(pct);
+        setStatusText(getStepTextForProgress(pct));
+      } else {
+        const elapsed = Date.now() - fallbackStart;
+        const pct = Math.min(98, Math.max(8, Math.round((elapsed / fallbackDurationMs) * 100)));
+        setProgress(pct);
+        setStatusText(getStepTextForProgress(pct));
+        if (elapsed >= fallbackDurationMs) {
+          finishSplash();
+        }
+      }
+    }, 80);
+
+    // Hard safety cap so splash never hangs even if audio fails to emit 'ended'
+    const safetyTimer = window.setTimeout(() => {
+      finishSplash();
+    }, 10500);
 
     return () => {
-      timers.forEach((id) => window.clearTimeout(id));
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+      window.clearInterval(tickId);
+      window.clearTimeout(safetyTimer);
+      if (audio) {
+        try {
+          audio.pause();
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [finishSplash]);
+  }, [finishSplash, tryPlayLogoAudio]);
 
   const handleToggleSound = () => {
     assistantEventBus.unlockAudioSync();
     const next = !soundEnabled;
     audioService.enabled = next;
     setSoundEnabled(next);
-    if (next) {
-      audioService.playSplashReadyBeep();
+    const audio = audioRef.current;
+    if (audio) {
+      audio.muted = !next;
+      if (next && audio.paused && !finishedRef.current) {
+        tryPlayLogoAudio();
+      }
     }
   };
 
@@ -184,7 +266,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
       id="splash-screen"
       data-testid="tg-splash-screen"
       aria-label="TG Yazar Kasa POS Kurumsal Açılış"
-      onPointerDown={() => assistantEventBus.unlockAudioSync()}
+      onPointerDown={() => {
+        assistantEventBus.unlockAudioSync();
+        if (audioBlocked && soundEnabled) {
+          tryPlayLogoAudio();
+        }
+      }}
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center p-6 select-none overflow-hidden transition-all duration-300 ease-out ${
         exiting ? 'opacity-0 scale-[1.02] pointer-events-none' : 'opacity-100 scale-100'
       }`}
@@ -193,6 +280,24 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
           'radial-gradient(circle at 50% 45%, rgba(6, 20, 54, 0.96) 0%, rgba(2, 7, 20, 1) 80%)',
       }}
     >
+      {/* Opening logo reveal audio */}
+      <audio
+        ref={audioRef}
+        src={OPENING_LOGO_AUDIO_SRC}
+        preload="auto"
+        autoPlay
+        playsInline
+        onPlay={() => {
+          audioStartedRef.current = true;
+          setAudioBlocked(false);
+        }}
+        onEnded={finishSplash}
+        onError={() => {
+          // Audio failed to load; fallback progress interval completes splash cleanly
+          setAudioBlocked(false);
+        }}
+      />
+
       {/* Live Network Particle Canvas */}
       <canvas
         ref={canvasRef}
@@ -207,14 +312,20 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
         <button
           type="button"
           onClick={handleToggleSound}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 flex items-center gap-1.5 cursor-pointer transition-colors"
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 cursor-pointer transition-colors ${
+            audioBlocked && soundEnabled
+              ? 'bg-sky-600/85 hover:bg-sky-500 border-sky-300 text-white animate-pulse'
+              : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-200'
+          }`}
         >
           {soundEnabled ? (
-            <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+            <Volume2 className="w-3.5 h-3.5 text-sky-300" />
           ) : (
             <VolumeX className="w-3.5 h-3.5 text-slate-400" />
           )}
-          <span>{soundEnabled ? 'Ses: Açık' : 'Ses: Kapalı'}</span>
+          <span>
+            {!soundEnabled ? 'Ses: Kapalı' : audioBlocked ? 'Sesi Başlat' : 'Ses: Açık'}
+          </span>
         </button>
 
         <button
@@ -324,7 +435,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
       {/* Compliance Footer */}
       <div className="absolute bottom-5 left-0 right-0 z-10 flex items-center justify-center gap-2 text-[10px] sm:text-[11px] font-mono text-slate-400/90 tracking-wider">
         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-        <span>256-BIT TLS • PCI-DSS READY • GİB E-BELGE</span>
+        <span>v {APP_VERSION} • 256-BIT TLS • PCI-DSS READY • GİB E-BELGE</span>
       </div>
     </section>
   );

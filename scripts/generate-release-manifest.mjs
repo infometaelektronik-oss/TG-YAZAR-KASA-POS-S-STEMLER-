@@ -6,7 +6,7 @@ const root = process.cwd();
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const version = (process.env.TG_POS_APP_VERSION || pkg.version || '1.0.0').replace(/^v/i, '');
 const releaseDir = path.join(root, 'release');
-const repoSlug = process.env.TG_POS_GITHUB_REPO || 'tg-pos/tg-yazarkasa-pos';
+const repoSlug = process.env.TG_POS_GITHUB_REPO || 'infometaelektronik-oss/TG-YAZAR-KASA-POS-S-STEMLER-';
 const tag = `v${version}`;
 const channel = (process.env.TG_POS_RELEASE_CHANNEL || 'STABLE').toUpperCase();
 

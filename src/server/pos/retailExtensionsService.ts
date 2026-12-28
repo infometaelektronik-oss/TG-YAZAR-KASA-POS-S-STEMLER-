@@ -218,17 +218,23 @@ export function buildAccountingExport(businessId: string, format: 'csv' | 'xml')
     };
   }
 
+  const sanitizeCsvCell = (raw: unknown): string => {
+    const str = String(raw ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(str.trimStart()) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+
   const lines = [
     'Tur,BelgeNo,Tarih,Aciklama,KategoriVeyaKasiyer,KDVOraniVeyaKDVTutari,Tutar,Durum',
   ];
   for (const s of sales) {
     lines.push(
-      `GELIR,"${s.receipt_no}","${new Date(s.created_at).toISOString()}","Satis ${s.receipt_no}","${String(s.cashier).replace(/"/g, '""')}",${Number(s.vat_total).toFixed(2)},${Number(s.grand_total).toFixed(2)},${s.status}`
+      `GELIR,${sanitizeCsvCell(s.receipt_no)},"${new Date(s.created_at).toISOString()}",${sanitizeCsvCell(`Satis ${s.receipt_no}`)},${sanitizeCsvCell(s.cashier)},${Number(s.vat_total).toFixed(2)},${Number(s.grand_total).toFixed(2)},${sanitizeCsvCell(s.status)}`
     );
   }
   for (const e of expenses) {
     lines.push(
-      `GIDER,"${e.invoice_no || e.id}","${e.expense_date}","${String(e.title).replace(/"/g, '""')}","${String(e.category).replace(/"/g, '""')}",%${e.vat_rate},-${Number(e.amount).toFixed(2)},odendi`
+      `GIDER,${sanitizeCsvCell(e.invoice_no || e.id)},${sanitizeCsvCell(e.expense_date)},${sanitizeCsvCell(e.title)},${sanitizeCsvCell(e.category)},%${Number(e.vat_rate)},-${Number(e.amount).toFixed(2)},odendi`
     );
   }
   return {

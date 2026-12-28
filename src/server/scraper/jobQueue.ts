@@ -1,7 +1,7 @@
 import { getDb } from '../db/connection.ts';
 import { DEFAULT_AUTOMATION_SETTINGS } from '../db/seed.ts';
 import { ingestScrapedProduct } from './autoImporter.ts';
-import { fetchProductsFromSource, SourceRecord } from './connectors.ts';
+import { fetchProductsFromSource, type SourceRecord } from './connectors.ts';
 import type { AutomationSettings } from './types.ts';
 
 class ScraperJobQueue {

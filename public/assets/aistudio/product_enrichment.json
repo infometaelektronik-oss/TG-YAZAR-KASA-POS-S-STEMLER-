@@ -1,0 +1,4320 @@
+{
+  "40084725": {
+    "image": "https://images.openfoodfacts.org/images/products/000/004/008/4725/front_en.154.400.jpg",
+    "brand": "Kinder",
+    "source": "openfoodfacts",
+    "verifiedName": "Süt dilimi"
+  },
+  "40822600": {
+    "brand": "Cappy",
+    "source": "title_brand"
+  },
+  "46089953": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "50189052": {
+    "image": "https://images.openfoodfacts.org/images/products/000/005/018/9052/front_fr.32.400.jpg",
+    "brand": "Polo",
+    "source": "openfoodfacts",
+    "verifiedName": "Polo Naneli Sert Şeker 34 G"
+  },
+  "54022447": {
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/000/005/402/2447/front_tr.9.400.jpg"
+  },
+  "54022553": {
+    "image": "https://images.openfoodfacts.org/images/products/000/005/402/2553/front_tr.12.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "verifiedName": "Cappy Pulpy Portakal Aromalı İçecek 330 ml"
+  },
+  "54032293": {
+    "brand": "Cappy",
+    "source": "title_brand"
+  },
+  "80050278": {
+    "brand": "Ferrero",
+    "source": "title_brand"
+  },
+  "80135876": {
+    "brand": "Nutella",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/000/008/013/5876/front_en.264.400.jpg",
+    "verifiedName": "Nutella Kakaolu Fındık Kreması 400 G"
+  },
+  "80768258": {
+    "brand": "Kinder",
+    "source": "title_brand"
+  },
+  "80785347": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/078/5347/front_tr.17.400.jpg",
+    "brand": "Nutella",
+    "source": "openfoodfacts",
+    "verifiedName": "80785347"
+  },
+  "80974482": {
+    "brand": "Kinder",
+    "source": "title_brand"
+  },
+  "84196842": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "86900058": {
+    "brand": "Arko",
+    "source": "title_brand"
+  },
+  "86907521": {
+    "brand": "Knorr",
+    "source": "title_brand"
+  },
+  "86907538": {
+    "brand": "Knorr",
+    "source": "title_brand"
+  },
+  "86912440": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86912464": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86912488": {
+    "brand": "Parliament",
+    "source": "title_brand"
+  },
+  "86916240": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/691/6240/front_fr.11.400.jpg",
+    "brand": "Marlboro",
+    "source": "openproductsfacts"
+  },
+  "86918091": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/691/8091/front_tr.18.400.jpg",
+    "brand": "Sigara",
+    "source": "openfoodfacts",
+    "verifiedName": "Parliament Night Blue"
+  },
+  "86918725": {
+    "brand": "Muratti",
+    "source": "title_brand"
+  },
+  "86920117": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "86920124": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/692/0124/front_fr.23.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Puf Marshmallowlu Kakaolu Bisküvi 18 G"
+  },
+  "86920131": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/692/0131/front_tr.17.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Puf Renkli Bisküvi 18 G"
+  },
+  "86924962": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/692/4962/front_tr.13.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Süt Burger Sütlü ve Ballı 35 G"
+  },
+  "86931465": {
+    "brand": "Parliament",
+    "source": "title_brand"
+  },
+  "86931755": {
+    "brand": "Aroma",
+    "source": "title_brand",
+    "image": "https://images.openfoodfacts.org/images/products/000/008/693/1755/front_en.3.400.jpg"
+  },
+  "86931854": {
+    "brand": "Lark",
+    "source": "title_brand"
+  },
+  "86932516": {
+    "brand": "Lark",
+    "source": "title_brand"
+  },
+  "86932936": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/693/2936/front_tr.4.400.jpg",
+    "source": "openproductsfacts",
+    "brand": "Camel"
+  },
+  "86933001": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/693/3001/front_en.6.400.jpg",
+    "source": "openproductsfacts",
+    "verifiedName": "Camel",
+    "brand": "Camel"
+  },
+  "86933261": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86933797": {
+    "brand": "Parliament",
+    "source": "title_brand"
+  },
+  "86935241": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/693/5241/front_fr.4.400.jpg",
+    "brand": "Baktat",
+    "source": "openfoodfacts",
+    "verifiedName": "tavuk"
+  },
+  "86935258": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86936491": {
+    "brand": "Muratti",
+    "source": "title_brand"
+  },
+  "86937337": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86937344": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86937757": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86937832": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86937870": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/693/7870/front_ar.14.400.jpg",
+    "source": "openproductsfacts",
+    "verifiedName": "Winston Dark Blue"
+  },
+  "86939775": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/693/9775/front_tr.4.400.jpg",
+    "source": "openproductsfacts",
+    "brand": "Monte Carlo"
+  },
+  "86940450": {
+    "brand": "Monte Carlo",
+    "source": "title_brand"
+  },
+  "86940573": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/694/0573/front_en.7.400.jpg",
+    "source": "openproductsfacts",
+    "verifiedName": "Winston Slender Blue"
+  },
+  "86940610": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/694/0610/front_en.5.400.jpg",
+    "source": "openproductsfacts",
+    "verifiedName": "Parliament Midnight Blue",
+    "brand": "Parliament"
+  },
+  "86940672": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "86940689": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/694/0689/front_tr.4.400.jpg",
+    "source": "openproductsfacts",
+    "brand": "Kent"
+  },
+  "86940696": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "86940702": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "86940719": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "86940726": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "86940733": {
+    "brand": "Rothmans",
+    "source": "title_brand"
+  },
+  "86940740": {
+    "brand": "Rothmans",
+    "source": "title_brand"
+  },
+  "86940771": {
+    "brand": "Rothmans",
+    "source": "title_brand"
+  },
+  "86940795": {
+    "brand": "Rothmans",
+    "source": "title_brand"
+  },
+  "86940856": {
+    "brand": "Tekel",
+    "source": "title_brand"
+  },
+  "86940863": {
+    "brand": "Tekel",
+    "source": "title_brand"
+  },
+  "86940870": {
+    "brand": "Tekel",
+    "source": "openfoodfacts",
+    "verifiedName": "tekel 2000"
+  },
+  "86940887": {
+    "brand": "Tekel",
+    "source": "title_brand"
+  },
+  "86941198": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86941211": {
+    "brand": "Camel",
+    "source": "title_brand"
+  },
+  "86941907": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/694/1907/front_tr.25.400.jpg",
+    "brand": "Marlboro",
+    "source": "openproductsfacts",
+    "verifiedName": "Marlboro Edge"
+  },
+  "86941914": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86944052": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "86944267": {
+    "image": "https://images.openproductsfacts.org/images/products/000/008/694/4267/front_tr.3.400.jpg",
+    "source": "openproductsfacts"
+  },
+  "86949705": {
+    "image": "https://images.openfoodfacts.org/images/products/000/008/694/9705/front_tr.6.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "furitti karpuz çilek"
+  },
+  "86949798": {
+    "brand": "Algida",
+    "source": "title_brand",
+    "image": "https://images.openfoodfacts.org/images/products/000/008/694/9798/front_tr.5.400.jpg"
+  },
+  "86951159": {
+    "brand": "Marlboro",
+    "source": "title_brand"
+  },
+  "90338588": {
+    "brand": "Cappy",
+    "source": "openfoodfacts"
+  },
+  "90454752": {
+    "image": "https://images.openfoodfacts.org/images/products/000/009/045/4752/front_en.3.400.jpg",
+    "brand": "Red Bull",
+    "source": "openfoodfacts",
+    "verifiedName": "Redbull"
+  },
+  "90495489": {
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/000/009/049/5489/front_fr.3.400.jpg",
+    "verifiedName": "Cappy Şeftali Nektarı"
+  },
+  "90495526": {
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/000/009/049/5526/front_fr.3.400.jpg",
+    "verifiedName": "kayisi nektari"
+  },
+  "90496851": {
+    "brand": "Red Bull",
+    "source": "title_brand"
+  },
+  "1500144801659": {
+    "image": "https://images.openfoodfacts.org/images/products/150/014/480/1659/front_tr.29.400.jpg",
+    "brand": "Uludağ",
+    "source": "openfoodfacts",
+    "verifiedName": "ULUDAĞ LİMONATA 1L"
+  },
+  "1500144801758": {
+    "image": "https://images.openfoodfacts.org/images/products/150/014/480/1758/front_tr.3.400.jpg",
+    "brand": "Uludag",
+    "source": "openfoodfacts",
+    "verifiedName": "limonata"
+  },
+  "1500144801765": {
+    "image": "https://images.openfoodfacts.org/images/products/150/014/480/1765/front_en.10.400.jpg",
+    "brand": "Uludağ",
+    "source": "openfoodfacts",
+    "verifiedName": "Şekersiz Limonata"
+  },
+  "1500145001591": {
+    "image": "https://images.openfoodfacts.org/images/products/150/014/500/1591/front_tr.13.400.jpg",
+    "source": "openfoodfacts"
+  },
+  "3600524223199": {
+    "brand": "L'Oréal",
+    "source": "title_brand"
+  },
+  "3600524237219": {
+    "brand": "L'Oréal",
+    "source": "title_brand"
+  },
+  "3838824415130": {
+    "image": "https://images.openbeautyfacts.org/images/products/383/882/441/5130/front_en.4.400.jpg",
+    "brand": "Palette",
+    "source": "openbeautyfacts",
+    "verifiedName": "Palette Göz Alıcı Renkler Saç Boyası 6-88 Yoğun Kızıl"
+  },
+  "4000177407608": {
+    "image": "https://images.openfoodfacts.org/images/products/400/017/740/7608/front_tr.35.400.jpg",
+    "brand": "Capri-Sun",
+    "source": "openfoodfacts",
+    "verifiedName": "Capri-Sun Safari Fruits 200 ml"
+  },
+  "4000177408100": {
+    "image": "https://images.openfoodfacts.org/images/products/400/017/740/8100/front_en.50.400.jpg",
+    "brand": "Capri-Sun",
+    "source": "openfoodfacts",
+    "verifiedName": "capri sun Mystic dragon"
+  },
+  "4005900289025": {
+    "brand": "Nivea",
+    "source": "openbeautyfacts",
+    "image": "https://images.openbeautyfacts.org/images/products/400/590/028/9025/front_tr.5.400.jpg"
+  },
+  "4008400290126": {
+    "image": "https://images.openfoodfacts.org/images/products/400/840/029/0126/front_en.242.400.jpg",
+    "brand": "Ferrero",
+    "source": "openfoodfacts"
+  },
+  "5000112664478": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4478/front_es.46.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca-Cola 330mk"
+  },
+  "5000112664492": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4492/front_tr.36.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "coca-cola 1 L"
+  },
+  "5000112664508": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4508/front_tr.3.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca cola 200 ml"
+  },
+  "5000112664522": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4522/front_tr.26.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "verifiedName": "Cappy Pulpy Portakal"
+  },
+  "5000112664553": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4553/front_en.43.400.jpg",
+    "brand": "Coca-Cola Company",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca-Cola"
+  },
+  "5000112664560": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4560/front_tr.15.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Fanta Portakal Aromalı Kutu 330 ml"
+  },
+  "5000112664676": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4676/front_en.3.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Sprite"
+  },
+  "5000112664683": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4683/front_tr.22.400.jpg",
+    "brand": "Fuse Tea",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse tea mango"
+  },
+  "5000112664690": {
+    "brand": "Fuse Tea",
+    "source": "title_brand"
+  },
+  "5000112664713": {
+    "brand": "Fuseta",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4713/front_en.21.400.jpg",
+    "verifiedName": "Ice tea şeftali"
+  },
+  "5000112664737": {
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4737/front_en.9.400.jpg",
+    "verifiedName": "Coke Zero"
+  },
+  "5000112664881": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4881/front_en.23.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca-Cola Şekersiz"
+  },
+  "5000112664980": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/4980/front_tr.39.400.jpg",
+    "brand": "Fanta",
+    "source": "openfoodfacts",
+    "verifiedName": "Fanta 1lt"
+  },
+  "5000112664997": {
+    "brand": "Coca-Cola",
+    "source": "title_brand"
+  },
+  "5000112665116": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/5116/front_tr.25.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca cola 2lt",
+    "brand": "Coca-Cola"
+  },
+  "5000112665147": {
+    "brand": "Fanta",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/5147/front_tr.15.400.jpg",
+    "verifiedName": "Fanta 2lt"
+  },
+  "5000112666076": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6076/front_ro.22.400.jpg",
+    "brand": "Fuse Tea",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse Tea Şeftali Aromalı Soğuk Çay 1 L"
+  },
+  "5000112666090": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6090/front_tr.13.400.jpg",
+    "brand": "Fuse tea",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse tea karpuz"
+  },
+  "5000112666137": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6137/front_tr.13.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse tea şeftali 1.5lt",
+    "brand": "Fuse Tea"
+  },
+  "5000112666175": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6175/front_en.19.400.jpg",
+    "brand": "Fusetea",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse tea mango 1lt"
+  },
+  "5000112666182": {
+    "brand": "Fuse Tea",
+    "source": "title_brand",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6182/front_tr.5.400.jpg",
+    "verifiedName": "Fuse Tea Mango Ananas Soğuk Çay 1,5 L"
+  },
+  "5000112666229": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6229/front_tr.9.400.jpg",
+    "brand": "Fuse tea",
+    "source": "openfoodfacts",
+    "verifiedName": "Fuse tea karpuz"
+  },
+  "5000112666281": {
+    "brand": "Fuse tea",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/6281/front_tr.10.400.jpg",
+    "verifiedName": "Fuse tea kavun ve çilek"
+  },
+  "5000112666427": {
+    "brand": "Schweppes",
+    "source": "title_brand"
+  },
+  "5000112669602": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/266/9602/front_tr.27.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts"
+  },
+  "5000112670288": {
+    "brand": "Fanta",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/267/0288/front_tr.7.400.jpg",
+    "verifiedName": "Fanta Portakal 2,5 L"
+  },
+  "5000112671582": {
+    "brand": "Fuse Tea",
+    "source": "title_brand"
+  },
+  "5000112671612": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/267/1612/front_tr.7.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "verifiedName": "Lemonade"
+  },
+  "5000112672039": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/267/2039/front_fr.37.400.jpg",
+    "brand": "Coca-Cola",
+    "source": "openfoodfacts",
+    "verifiedName": "Coca-Cola 1,5 l"
+  },
+  "5000112674408": {
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/500/011/267/4408/front_tr.7.400.jpg",
+    "verifiedName": "Cappy serin misket limon aromalı içecek"
+  },
+  "5000112693850": {
+    "image": "https://images.openfoodfacts.org/images/products/500/011/269/3850/front_tr.7.400.jpg",
+    "brand": "Sprite",
+    "source": "openfoodfacts",
+    "verifiedName": "Sprite Cool Mint Limon ve Nane Aromalı Gazoz 1 L"
+  },
+  "5000112694536": {
+    "brand": "Fuse Tea",
+    "source": "title_brand"
+  },
+  "5000394145658": {
+    "brand": "Duracell",
+    "source": "title_brand"
+  },
+  "5025232414956": {
+    "brand": "Panasonic",
+    "source": "title_brand"
+  },
+  "5061013944373": {
+    "image": "https://images.openfoodfacts.org/images/products/506/101/394/4373/front_en.56.400.jpg",
+    "brand": "Monster",
+    "source": "openfoodfacts",
+    "verifiedName": "monster enerji içeceği"
+  },
+  "5061013960922": {
+    "brand": "Burn",
+    "source": "title_brand"
+  },
+  "5413149798854": {
+    "brand": "Fairy",
+    "source": "title_brand"
+  },
+  "5449000021588": {
+    "brand": "Cappy",
+    "source": "title_brand"
+  },
+  "5449000021595": {
+    "brand": "Cappy",
+    "source": "title_brand"
+  },
+  "5449000033109": {
+    "image": "https://images.openfoodfacts.org/images/products/544/900/003/3109/front_tr.53.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "verifiedName": "Karisik meyve suyu"
+  },
+  "5449000046048": {
+    "image": "https://images.openfoodfacts.org/images/products/544/900/004/6048/front_tr.3.400.jpg",
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "verifiedName": "Cappy karışık meyve"
+  },
+  "5449000070944": {
+    "brand": "Cappy",
+    "source": "title_brand"
+  },
+  "5449000131805": {
+    "brand": "Coca-Cola",
+    "image": "https://images.openfoodfacts.org/images/products/544/900/013/1805/front_en.810.400.jpg",
+    "verifiedName": "Coca-Cola Zero Sugar",
+    "source": "openfoodfacts"
+  },
+  "5449000248541": {
+    "brand": "Cappy",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/544/900/024/8541/front_tr.5.400.jpg",
+    "verifiedName": "Vişneli İçecek"
+  },
+  "6920354835742": {
+    "brand": "Colgate",
+    "source": "title_brand",
+    "image": "https://images.openbeautyfacts.org/images/products/692/035/483/5742/front_ru.8.400.jpg"
+  },
+  "6920354835759": {
+    "brand": "Colgate",
+    "source": "title_brand"
+  },
+  "7613034626844": {
+    "brand": "Nestlé",
+    "image": "https://images.openfoodfacts.org/images/products/761/303/462/6844/front_fr.355.400.jpg",
+    "verifiedName": "Céréales Chocapic",
+    "source": "openfoodfacts"
+  },
+  "7622202050947": {
+    "image": "https://images.openfoodfacts.org/images/products/762/220/205/0947/front_en.20.400.jpg",
+    "brand": "7 Days",
+    "source": "openfoodfacts",
+    "verifiedName": "kuruvasan"
+  },
+  "7622210648921": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "7622300167660": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8000500273555": {
+    "brand": "Ferrero",
+    "source": "title_brand"
+  },
+  "8000920585603": {
+    "brand": "Magnum",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/800/092/058/5603/front_es.45.400.jpg"
+  },
+  "8001480719750": {
+    "brand": "Ace",
+    "source": "title_brand",
+    "image": "https://images.openproductsfacts.org/images/products/800/148/071/9750/front_en.3.400.jpg"
+  },
+  "8680908020007": {
+    "image": "https://images.openfoodfacts.org/images/products/868/090/802/0007/front_en.24.400.jpg",
+    "brand": "İndomie",
+    "source": "openfoodfacts",
+    "verifiedName": "Indo Mie Tavuklu Paket Noodle 70 G"
+  },
+  "8680908020014": {
+    "image": "https://images.openfoodfacts.org/images/products/868/090/802/0014/front_en.40.400.jpg",
+    "brand": "İndomie",
+    "source": "openfoodfacts",
+    "verifiedName": "Indo Mie Körili Paket Noodle 75 G"
+  },
+  "8680908020021": {
+    "image": "https://images.openfoodfacts.org/images/products/868/090/802/0021/front_en.15.400.jpg",
+    "brand": "İndomie",
+    "source": "openfoodfacts",
+    "verifiedName": "Noodle"
+  },
+  "8680908020038": {
+    "brand": "Indomie",
+    "source": "title_brand"
+  },
+  "8680908020885": {
+    "image": "https://images.openfoodfacts.org/images/products/868/090/802/0885/front_tr.3.400.jpg",
+    "brand": "İndomie",
+    "source": "openfoodfacts",
+    "verifiedName": "İndomie Hazır Noodle Jumbo Paket"
+  },
+  "8680908021066": {
+    "image": "https://images.openfoodfacts.org/images/products/868/090/802/1066/front_fr.7.400.jpg",
+    "brand": "İndomie",
+    "source": "openfoodfacts",
+    "verifiedName": "Dana eti Aromali Hazir Noodle"
+  },
+  "8681212061922": {
+    "image": "https://images.openfoodfacts.org/images/products/868/121/206/1922/front_en.8.400.jpg",
+    "brand": "Sleepy",
+    "source": "openfoodfacts",
+    "verifiedName": "Sleepy"
+  },
+  "8681212063520": {
+    "brand": "Sleepy",
+    "source": "title_brand"
+  },
+  "8681324000253": {
+    "image": "https://images.openfoodfacts.org/images/products/868/132/400/0253/front_tr.3.400.jpg",
+    "source": "openfoodfacts"
+  },
+  "8681324000352": {
+    "image": "https://images.openfoodfacts.org/images/products/868/132/400/0352/front_tr.3.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts"
+  },
+  "8681324003827": {
+    "image": "https://images.openfoodfacts.org/images/products/868/132/400/3827/front_en.8.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş tereyağı 225 yayık"
+  },
+  "8681324004817": {
+    "image": "https://images.openfoodfacts.org/images/products/868/132/400/4817/front_tr.3.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts"
+  },
+  "8681324005968": {
+    "image": "https://images.openfoodfacts.org/images/products/868/132/400/5968/front_en.15.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş Krema 200 ml"
+  },
+  "8681338310683": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8681338310706": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8681349030440": {
+    "brand": "Avşar",
+    "source": "title_brand"
+  },
+  "8681349030754": {
+    "image": "https://images.openfoodfacts.org/images/products/868/134/903/0754/front_tr.13.400.jpg",
+    "brand": "Avşar",
+    "source": "openfoodfacts",
+    "verifiedName": "mango & ananas"
+  },
+  "8681349030815": {
+    "brand": "Avşar",
+    "source": "openfoodfacts",
+    "verifiedName": "karadut&frenk üzümü soda"
+  },
+  "8681349030822": {
+    "brand": "Avşar",
+    "source": "title_brand"
+  },
+  "8681349031027": {
+    "brand": "Avşar",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/134/903/1027/front_tr.6.400.jpg",
+    "verifiedName": "Greyfurt Ve Yaban Mersini Aromalı Gazoz"
+  },
+  "8681480315468": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8681506005557": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506006066": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506006110": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/600/6110/front_tr.4.400.jpg",
+    "brand": "Çerezos",
+    "source": "openfoodfacts",
+    "verifiedName": "Çerezos Dev Boy Yer Fıstıklı Mısır Cipsi 150 G"
+  },
+  "8681506014672": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506018038": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/601/8038/front_tr.4.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Yoğurtlu İnce Patates Cips 104 G"
+  },
+  "8681506019011": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506019561": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/601/9561/front_tr.4.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Tırtıklı Patates Cipsi Kokoreç 125 G"
+  },
+  "8681506019585": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/601/9585/front_tr.4.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Sosisli Tırtıklı Patates Cipsi 125 G"
+  },
+  "8681506020925": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/0925/front_tr.4.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Trüf Mantar Aromalı Patates Cipsi 104 G"
+  },
+  "8681506020949": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506020963": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/0963/front_tr.18.400.jpg",
+    "brand": "Patos",
+    "source": "openfoodfacts",
+    "verifiedName": "Cips"
+  },
+  "8681506020987": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506021007": {
+    "brand": "Aroma",
+    "source": "title_brand"
+  },
+  "8681506021045": {
+    "brand": "Patos",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1045/front_tr.4.400.jpg",
+    "verifiedName": "Patos Nachos Mısır Cipsi 185 G"
+  },
+  "8681506021069": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506021106": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681506021144": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1144/front_tr.6.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Deniz Tuzlu Sade Patates Cipsi 160 G"
+  },
+  "8681506021182": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1182/front_tr.11.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Tırtıklı Ketçap Aromalı Patates Cipsi"
+  },
+  "8681506021229": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1229/front_tr.12.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Tırtıklı Yoğurt ve Mevsim Yeşillikleri Aromalı Patates Cipsi"
+  },
+  "8681506021304": {
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1304/front_tr.4.400.jpg",
+    "verifiedName": "Cipso Klasik Patates Cipsi 160 G"
+  },
+  "8681506021342": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1342/front_tr.4.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Cipso Yoğurt ve Mevsim Yeşillikleri Aromalı Patates Cipsi 160 G"
+  },
+  "8681506021526": {
+    "image": "https://images.openfoodfacts.org/images/products/868/150/602/1526/front_tr.11.400.jpg",
+    "brand": "Cipso",
+    "source": "openfoodfacts",
+    "verifiedName": "Tırtıklı Peynir Soğan Aromalı Patates Cipsi"
+  },
+  "8681506023513": {
+    "brand": "Çerezos",
+    "source": "title_brand"
+  },
+  "8681506024220": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8681812047128": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8681812047463": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8682241208944": {
+    "brand": "Sleepy",
+    "image": "https://images.openproductsfacts.org/images/products/868/224/120/8944/front_en.7.400.jpg",
+    "verifiedName": "Sleepy",
+    "source": "openproductsfacts"
+  },
+  "8682241217694": {
+    "brand": "Sleepy",
+    "source": "title_brand"
+  },
+  "8682241224562": {
+    "brand": "Sleepy",
+    "source": "title_brand"
+  },
+  "8683130038154": {
+    "brand": "Cornetto",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/003/8154/front_tr.9.400.jpg",
+    "verifiedName": "Cornetto Disc Milka 130 Ml"
+  },
+  "8683130038161": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/003/8161/front_tr.11.400.jpg",
+    "verifiedName": "algida cornetto oreo"
+  },
+  "8683130038178": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130038185": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/003/8185/front_en.8.400.jpg",
+    "verifiedName": "algida cornetto vanilya karamel"
+  },
+  "8683130040461": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/004/0461/front_tr.7.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Boom Boom 80 Ml"
+  },
+  "8683130040492": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/004/0492/front_tr.13.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Maraş Usulü Sade 500 ml"
+  },
+  "8683130040799": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130040805": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130040812": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130040829": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130040867": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130040874": {
+    "brand": "Clear",
+    "source": "title_brand",
+    "image": "https://images.openbeautyfacts.org/images/products/868/313/004/0874/front_ru.4.400.jpg"
+  },
+  "8683130042427": {
+    "brand": "Cornetto",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/004/2427/front_tr.8.400.jpg",
+    "verifiedName": "algida Maraş usulu sade"
+  },
+  "8683130067499": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/006/7499/front_en.6.400.jpg",
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "verifiedName": "Kitirli Domates Çorba"
+  },
+  "8683130067994": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/006/7994/front_ar.10.400.jpg",
+    "verifiedName": "algida cornetto classico çilek kaymak"
+  },
+  "8683130068120": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/006/8120/front_en.11.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Frigola 60 Ml"
+  },
+  "8683130068410": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/006/8410/front_tr.10.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "algida boom kakao fındık"
+  },
+  "8683130069356": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/006/9356/front_en.12.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Viennetta Stick 90 ml"
+  },
+  "8683130089743": {
+    "image": "https://images.openbeautyfacts.org/images/products/868/313/008/9743/front_tr.3.400.jpg",
+    "brand": "Clear",
+    "source": "openbeautyfacts",
+    "verifiedName": "Vini jr"
+  },
+  "8683130096918": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/009/6918/front_en.15.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Minecraft 78 ml"
+  },
+  "8683130100707": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/010/0707/front_en.16.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Volcano"
+  },
+  "8683130102411": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130102473": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130110850": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/313/011/0850/front_fr.6.400.jpg",
+    "verifiedName": "dubai magnum dondurma"
+  },
+  "8683130113882": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/011/3882/front_tr.12.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts"
+  },
+  "8683130125748": {
+    "brand": "Clear",
+    "source": "title_brand"
+  },
+  "8683130125809": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130127674": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130134016": {
+    "image": "https://images.openfoodfacts.org/images/products/868/313/013/4016/front_tr.4.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Carte D'or Classic Sorbe 850 ml"
+  },
+  "8683130134030": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8683130135068": {
+    "brand": "Domestos",
+    "source": "title_brand"
+  },
+  "8683417000140": {
+    "image": "https://images.openfoodfacts.org/images/products/868/341/700/0140/front_en.36.400.jpg",
+    "brand": "Tadelle",
+    "source": "openfoodfacts",
+    "verifiedName": "Tadelle"
+  },
+  "8683417000270": {
+    "brand": "Tadelle",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/868/341/700/0270/front_cs.13.400.jpg",
+    "verifiedName": "tadalle"
+  },
+  "8683508090210": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8683508143800": {
+    "image": "https://images.openfoodfacts.org/images/products/868/350/814/3800/front_tr.6.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Bütün Fındıklı Çikolata 80 G"
+  },
+  "8683508143831": {
+    "image": "https://images.openfoodfacts.org/images/products/868/350/814/3831/front_tr.13.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker İstanbul 93 gr"
+  },
+  "8683749041057": {
+    "image": "https://images.openfoodfacts.org/images/products/868/374/904/1057/front_tr.4.400.jpg",
+    "brand": "Bonart",
+    "source": "openfoodfacts"
+  },
+  "8683789551158": {
+    "image": "https://images.openfoodfacts.org/images/products/868/378/955/1158/front_tr.11.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "black bruin"
+  },
+  "8683923629354": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8684278611568": {
+    "image": "https://images.openfoodfacts.org/images/products/868/427/861/1568/front_tr.4.400.jpg",
+    "brand": "Nutmaster",
+    "source": "openfoodfacts",
+    "verifiedName": "Nut Master Muzlu Krema & Grissini 52 G"
+  },
+  "8684341638171": {
+    "image": "https://images.openfoodfacts.org/images/products/868/434/163/8171/front_tr.25.400.jpg",
+    "brand": "Güzelpınar",
+    "source": "openfoodfacts",
+    "verifiedName": "Doğal Kaynak Suyu"
+  },
+  "8684568303074": {
+    "image": "https://images.openfoodfacts.org/images/products/868/456/830/3074/front_tr.15.400.jpg",
+    "brand": "Bolçi",
+    "source": "openfoodfacts",
+    "verifiedName": "Dubai Çikolatası Fıstıklı Kadayıf Dolgulu Sütlü Çikolata"
+  },
+  "8684898754652": {
+    "image": "https://images.openfoodfacts.org/images/products/868/489/875/4652/front_tr.4.400.jpg",
+    "brand": "Gorilla",
+    "source": "openfoodfacts",
+    "verifiedName": "Gorilla Ultimate Enerji İçeceği 500 ml"
+  },
+  "8685080680049": {
+    "image": "https://images.openfoodfacts.org/images/products/868/508/068/0049/front_de.25.400.jpg",
+    "brand": "Topz Corn",
+    "source": "openfoodfacts",
+    "verifiedName": "Topzcorn Deniz Tuzlu Glütensiz Full Popcorn 105 G"
+  },
+  "8690105000436": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/500/0436/front_en.13.400.jpg",
+    "brand": "Çaykur",
+    "source": "openfoodfacts",
+    "verifiedName": "Çaykur Tiryaki Siyah Çay 1 Kg"
+  },
+  "8690105000719": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/500/0719/front_tr.19.400.jpg",
+    "brand": "Caykur",
+    "source": "openfoodfacts",
+    "verifiedName": "Cay"
+  },
+  "8690105000979": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/500/0979/front_fr.5.400.jpg",
+    "brand": "Caykur",
+    "source": "openfoodfacts",
+    "verifiedName": "Caykur Tea Bags of Black Tea"
+  },
+  "8690105014594": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/501/4594/front_tr.24.400.jpg",
+    "brand": "Çaykur",
+    "source": "openfoodfacts",
+    "verifiedName": "didi Şeftali Aromalı Soğuk Çay"
+  },
+  "8690105014969": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/501/4969/front_tr.6.400.jpg",
+    "brand": "Çaykur",
+    "source": "openfoodfacts",
+    "verifiedName": "di di"
+  },
+  "8690105015331": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/501/5331/front_tr.6.400.jpg",
+    "brand": "Didi",
+    "source": "openfoodfacts",
+    "verifiedName": "Didi Şeftali Buzlu Çay 2,5 L"
+  },
+  "8690108000365": {
+    "image": "https://images.openfoodfacts.org/images/products/869/010/800/0365/front_tr.4.400.jpg",
+    "brand": "Binboğa",
+    "source": "openfoodfacts",
+    "verifiedName": "Binboğa Çiçek Balı 1 Kg"
+  },
+  "8690120070056": {
+    "image": "https://images.openfoodfacts.org/images/products/869/012/007/0056/front_fr.20.400.jpg",
+    "brand": "Torku",
+    "source": "openfoodfacts",
+    "verifiedName": "Torku Banada Kakaolu Fındık Kreması 400 g"
+  },
+  "8690146053477": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146069096": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146097327": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146102458": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146124436": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146129622": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146138167": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146181996": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8690146192961": {
+    "image": "https://images.openfoodfacts.org/images/products/869/014/619/2961/front_de.3.400.jpg",
+    "verifiedName": "bebeto",
+    "source": "openfoodfacts"
+  },
+  "8690146193029": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146658115": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146658214": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690146659112": {
+    "brand": "Bebeto",
+    "source": "title_brand"
+  },
+  "8690504007203": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/400/7203/front_en.31.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ulker Probis Sandwich Biscuits 10 Pack 280G"
+  },
+  "8690504007807": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/400/7807/front_en.35.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Çokoprens"
+  },
+  "8690504008002": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/400/8002/front_fr.37.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ulker Choco sandwiche 73G"
+  },
+  "8690504010104": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/0104/front_en.30.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "İkram"
+  },
+  "8690504010203": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/0203/front_en.44.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "İkram Fındık Kremalı Bisküvi 84 G"
+  },
+  "8690504011101": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/1101/front_en.20.400.jpg",
+    "brand": "Ulker",
+    "source": "openfoodfacts"
+  },
+  "8690504011200": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/1200/front_en.13.400.jpg",
+    "brand": "Ulker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Pötibör Kakaolu Bisküvi 175 G"
+  },
+  "8690504011705": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/1705/front_tr.4.400.jpg",
+    "brand": "Pötibör",
+    "source": "openfoodfacts"
+  },
+  "8690504011804": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504012139": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/2139/front_tr.62.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Hanımeller"
+  },
+  "8690504017301": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/401/7301/front_en.59.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Çubuk kraker 40 g"
+  },
+  "8690504020233": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/0233/front_en.74.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Biskrem Kakaolu Krema Dolgulu Bisküvi 100 G"
+  },
+  "8690504023135": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/3135/front_en.45.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Napoliten 33 G"
+  },
+  "8690504024538": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/4538/front_fr.3.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Susamlı çubuk kraker"
+  },
+  "8690504027010": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/7010/front_en.40.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Hobby çikolata bar"
+  },
+  "8690504027508": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/7508/front_en.48.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "çokonat"
+  },
+  "8690504028536": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/402/8536/front_en.81.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Dido Sütlü Çikolatalı Gofret"
+  },
+  "8690504033936": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/403/3936/front_en.44.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Albeni 30%"
+  },
+  "8690504034032": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/403/4032/front_en.28.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "halley"
+  },
+  "8690504034506": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/403/4506/front_en.58.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Albeni"
+  },
+  "8690504035909": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/403/5909/front_en.43.400.jpg",
+    "brand": "Ulker",
+    "source": "openfoodfacts",
+    "verifiedName": "metro klasik"
+  },
+  "8690504037187": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/403/7187/front_tr.7.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts"
+  },
+  "8690504038726": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504039778": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504039884": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504050056": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/405/0056/front_en.31.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Coco Star Hindistan Cevizli Bar"
+  },
+  "8690504050124": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/405/0124/front_fr.14.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Çokomilk Çikolata Kaplı Nuga Bar 24 G"
+  },
+  "8690504064367": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504065395": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/5395/front_en.51.400.jpg",
+    "brand": "Laviva",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Laviva Dolgulu ve Bisküvili Çikolata 35 G"
+  },
+  "8690504065630": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/5630/front_en.15.400.jpg",
+    "brand": "Dankek",
+    "source": "openfoodfacts"
+  },
+  "8690504065647": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504066828": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504066835": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/6835/front_tr.4.400.jpg"
+  },
+  "8690504067009": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/7009/front_hu.18.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts"
+  },
+  "8690504067108": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/7108/front_en.36.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "kestane cilek"
+  },
+  "8690504067825": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504067863": {
+    "brand": "Dankek",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/7863/front_en.12.400.jpg",
+    "verifiedName": "Ülker Dankek Mozaik Baton Kek 200 G"
+  },
+  "8690504067870": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/7870/front_tr.7.400.jpg",
+    "verifiedName": "Ülker Dankek Meyveli Baton Kek 200 g"
+  },
+  "8690504067887": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/7887/front_en.10.400.jpg",
+    "verifiedName": "Ülker Dankek Baton Kakaolu Kek 200 g"
+  },
+  "8690504069003": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504069522": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/406/9522/front_en.11.400.jpg"
+  },
+  "8690504080435": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504081609": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/1609/front_tr.9.400.jpg",
+    "brand": "McVitie's",
+    "source": "openfoodfacts",
+    "verifiedName": "Saklıköy"
+  },
+  "8690504082392": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/2392/front_en.3.400.jpg"
+  },
+  "8690504082651": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/2651/front_tr.15.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Saklıköy"
+  },
+  "8690504082996": {
+    "brand": "McVitie's",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/2996/front_fr.17.400.jpg",
+    "verifiedName": "Saklıköy"
+  },
+  "8690504083177": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504084877": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504087038": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504087977": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/7977/front_tr.8.400.jpg"
+  },
+  "8690504087984": {
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/408/7984/front_tr.4.400.jpg"
+  },
+  "8690504088028": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690504090106": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/409/0106/front_en.19.400.jpg",
+    "brand": "Alpella",
+    "source": "openfoodfacts",
+    "verifiedName": "Alpella 3Gen Gofret Beyaz 28 G"
+  },
+  "8690504096009": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/409/6009/front_tr.13.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Süt 200 Ml"
+  },
+  "8690504103349": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/410/3349/front_tr.10.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Dankek Tart kek"
+  },
+  "8690504109846": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504111030": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/411/1030/front_fr.9.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts"
+  },
+  "8690504113249": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/411/3249/front_tr.3.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker hanimeller",
+    "brand": "Ülker"
+  },
+  "8690504114925": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/411/4925/front_en.29.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Piko Pirinç Patlaklı 18 G"
+  },
+  "8690504117858": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/411/7858/front_fr.32.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Çubuk Kraker Büyük Boy"
+  },
+  "8690504118527": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504119050": {
+    "brand": "Hanımeller",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/050/411/9050/front_en.20.400.jpg",
+    "verifiedName": "Ülker Hanımeller Mahlepli Tuzlu Kurabiye 81 G"
+  },
+  "8690504121336": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/412/1336/front_tr.20.400.jpg",
+    "brand": "Çokokrem",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Çokokrem 400 G"
+  },
+  "8690504130697": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/413/0697/front_en.10.400.jpg",
+    "brand": "Ulker",
+    "source": "openfoodfacts",
+    "verifiedName": "Dido Frambuaz"
+  },
+  "8690504131205": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/413/1205/front_tr.3.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "ülker Çokomel"
+  },
+  "8690504131458": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/413/1458/front_en.21.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Dido Trio Beyaz Çikolatalı Gofret 36,5 G"
+  },
+  "8690504135913": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/413/5913/front_en.79.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "ülker çikolata"
+  },
+  "8690504136521": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/413/6521/front_en.28.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "ülker beyaz çikolata"
+  },
+  "8690504141945": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/1945/front_tr.13.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Çilekli Sütlü Kare Çikolata"
+  },
+  "8690504142959": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/2959/front_en.36.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Bol Sütlü Kare Çikolata"
+  },
+  "8690504142973": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/2973/front_en.26.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker %60 Bitter Çikolata 60 G"
+  },
+  "8690504142980": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/2980/front_en.39.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "%80 Bitter Çikolata"
+  },
+  "8690504143727": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/3727/front_en.61.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Çikolata Kadayıflı Dubai Lezzeti 93 G"
+  },
+  "8690504145066": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/414/5066/front_en.18.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Fındıklı Sütlü Çikolata"
+  },
+  "8690504156826": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/415/6826/front_en.13.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Bitter Çikolata 30 G"
+  },
+  "8690504157649": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/415/7649/front_en.38.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Ülker Bütün Antep Fıstıklı Sütlü Kare Çikolata"
+  },
+  "8690504180906": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/418/0906/front_tr.22.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Bitter Damla Çikolata"
+  },
+  "8690504186687": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504186922": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504186946": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504188568": {
+    "brand": "Ülker",
+    "source": "title_brand"
+  },
+  "8690504410911": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/441/0911/front_en.36.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Rahat Laktozsuz Süt 1 L"
+  },
+  "8690504433347": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/443/3347/front_tr.4.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim beyaz peynir 500"
+  },
+  "8690504441502": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/444/1502/front_tr.14.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Şef %35 Yağlı Krema 200 Ml"
+  },
+  "8690504961482": {
+    "image": "https://images.openfoodfacts.org/images/products/869/050/496/1482/front_en.25.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "PROBIS Proteinli Bisküvi"
+  },
+  "8690506346584": {
+    "brand": "Arko",
+    "source": "title_brand",
+    "image": "https://images.openbeautyfacts.org/images/products/869/050/634/6584/front_fr.3.400.jpg"
+  },
+  "8690506477257": {
+    "brand": "Arko",
+    "source": "title_brand"
+  },
+  "8690506525927": {
+    "brand": "Arko",
+    "source": "title_brand"
+  },
+  "8690515124272": {
+    "image": "https://images.openfoodfacts.org/images/products/869/051/512/4272/front_en.8.400.jpg",
+    "brand": "Olips",
+    "source": "openfoodfacts",
+    "verifiedName": "Olips Mentollü Sert Şeker 28 G"
+  },
+  "8690515124401": {
+    "brand": "Kent",
+    "source": "title_brand"
+  },
+  "8690515599704": {
+    "brand": "Olips",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/051/559/9704/front_tr.6.400.jpg"
+  },
+  "8690524055031": {
+    "brand": "Vivident",
+    "source": "title_brand",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/405/5031/front_tr.29.400.jpg",
+    "verifiedName": "FALIM DAMLA SAKIZLI"
+  },
+  "8690524055130": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "8690524055536": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "8690524055635": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "8690524155335": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "8690524161534": {
+    "brand": "Vivident",
+    "source": "title_brand"
+  },
+  "8690524164931": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/416/4931/front_zh.3.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "first çilek"
+  },
+  "8690524165136": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/416/5136/front_tr.3.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "First sensations nane"
+  },
+  "8690524165235": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/416/5235/front_tr.23.400.jpg",
+    "brand": "First",
+    "source": "openfoodfacts"
+  },
+  "8690526004143": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/600/4143/front_tr.3.400.jpg",
+    "verifiedName": "Crax daha peynirli"
+  },
+  "8690526004471": {
+    "brand": "Eti Canga",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/600/4471/front_en.18.400.jpg",
+    "verifiedName": "Gong peynir acı"
+  },
+  "8690526004822": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/600/4822/front_fr.26.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Gong ballı hardallı"
+  },
+  "8690526004891": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/600/4891/front_en.22.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Mini Mısırlı Balık Kraker 70 G"
+  },
+  "8690526005225": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/600/5225/front_tr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526011714": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/601/1714/front_tr.3.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Burçak Zeytinli",
+    "brand": "Eti"
+  },
+  "8690526015781": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/601/5781/front_en.14.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Çanga Yer Fıstığı"
+  },
+  "8690526018935": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/601/8935/front_fr.15.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Ahenk Gurme Çikolata Kaplı Fındık Kremalı Gofret 50 g"
+  },
+  "8690526019222": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/601/9222/front_tr.20.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Gold Çikolatalı Gofret 29 g"
+  },
+  "8690526024363": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/602/4363/front_tr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526024677": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/602/4677/front_tr.6.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Gong Mısır Ve Pirinç Patlağı"
+  },
+  "8690526027593": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/602/7593/front_tr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Karam %54 Kakaolu Bitter Çikolata"
+  },
+  "8690526028040": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/602/8040/front_tr.23.400.jpg",
+    "brand": "Eti Karam",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Karam Bitter"
+  },
+  "8690526044873": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/604/4873/front_tr.43.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Crax Patlayan Lezzet Acı Baharatlı Çubuk Kraker"
+  },
+  "8690526047256": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/604/7256/front_en.43.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "eti canga"
+  },
+  "8690526047515": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/604/7515/front_tr.12.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Fındıklı Kare Çikolata 60 g"
+  },
+  "8690526047768": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/604/7768/front_tr.21.400.jpg",
+    "verifiedName": "Eti Karam %54 Kakaolu Antep Fıstıklı Bitter Çikolata 60 g"
+  },
+  "8690526051222": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/1222/front_tr.9.400.jpg",
+    "verifiedName": "Burçak Yulaflı"
+  },
+  "8690526053738": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/3738/front_tr.22.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Browni Gold"
+  },
+  "8690526054087": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/4087/front_en.12.400.jpg",
+    "verifiedName": "craks acili"
+  },
+  "8690526055534": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/5534/front_tr.5.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526056128": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/6128/front_fr.22.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Topkek Meyveli Kek 40 G"
+  },
+  "8690526056135": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/605/6135/front_de.31.400.jpg"
+  },
+  "8690526061092": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/1092/front_tr.21.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Kakaolu Bisküvi 125 G"
+  },
+  "8690526061108": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/1108/front_en.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Burçak Tam Buğday Unlu Bisküvi"
+  },
+  "8690526061825": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/1825/front_tr.9.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526063140": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/3140/front_tr.31.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Cin"
+  },
+  "8690526063508": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/3508/front_en.61.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Burçak Sütlü Çikolatalı Bisküvi 114 G"
+  },
+  "8690526063744": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/3744/front_en.21.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Browni Gold Vişneli Çikolatalı Kek 45 G"
+  },
+  "8690526064499": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526065007": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/5007/front_tr.6.400.jpg",
+    "verifiedName": "Gong Pops"
+  },
+  "8690526065533": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/5533/front_fr.20.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Hoşbeş Hindistan Cevizli Gofret"
+  },
+  "8690526066004": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/6004/front_en.15.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526066233": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/6233/front_en.16.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Pop Kek Hindistan Cevizli"
+  },
+  "8690526067063": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/7063/front_az.9.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526067438": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/7438/front_en.26.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Maximus Loading Bar 50 G"
+  },
+  "8690526067537": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/7537/front_en.21.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526069906": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/9906/front_en.50.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Popkek Bitter Çikolatalı"
+  },
+  "8690526069920": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/606/9920/front_tr.43.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Browni Intense Gold"
+  },
+  "8690526073477": {
+    "brand": "Eti",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/3477/front_tr.20.400.jpg",
+    "verifiedName": "Eti Kurabi Fındıklı Kurabiye 198 G",
+    "source": "openfoodfacts"
+  },
+  "8690526073873": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/3873/front_en.37.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Pop Kek Vişneli"
+  },
+  "8690526074238": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/4238/front_en.3.400.jpg",
+    "brand": "Eti Crax",
+    "source": "openfoodfacts",
+    "verifiedName": "Crax baharatlı"
+  },
+  "8690526076379": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/6379/front_en.56.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "browni"
+  },
+  "8690526076423": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/6423/front_tr.8.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Pop Kek Mini Limonlu"
+  },
+  "8690526076522": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/6522/front_fr.16.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Browni Intense Çikolatalı 10x16 G"
+  },
+  "8690526076843": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/6843/front_az.13.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526078175": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/607/8175/front_tr.7.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526083254": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/3254/front_fr.38.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "tutku bisküvi"
+  },
+  "8690526083360": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/3360/front_en.38.400.jpg",
+    "brand": "Eti Burçak",
+    "source": "openfoodfacts",
+    "verifiedName": "Burçak Sütlü Kremalı"
+  },
+  "8690526083704": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/3704/front_en.41.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Popkek Limonlu"
+  },
+  "8690526083711": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/3711/front_en.36.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Popkek Çikolatalı"
+  },
+  "8690526083728": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/3728/front_tr.46.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Popkek Muzlu Kek 60 G"
+  },
+  "8690526085203": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/5203/front_en.12.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Hoşbeş"
+  },
+  "8690526086095": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/6095/front_tr.14.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Topkek Portakallı Kek 40 G"
+  },
+  "8690526086118": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/608/6118/front_tr.19.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526088266": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526091013": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/1013/front_en.10.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526092072": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526094038": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526094090": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/4090/front_en.21.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Form Bisküvi Kepekli 45 G"
+  },
+  "8690526095202": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/5202/front_en.29.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Hoşbeş Kakao Kremalı Gofret"
+  },
+  "8690526095226": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/5226/front_fr.54.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Hoşbeş Fındık Kremalı Gofret"
+  },
+  "8690526095264": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/5264/front_en.21.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Hoşbeş Çilek Kremalı Gofret"
+  },
+  "8690526095417": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/5417/front_bg.34.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Karam Gurme Bitter Çikolatalı Gofret 50 G"
+  },
+  "8690526096469": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/6469/front_tr.9.400.jpg",
+    "verifiedName": "8690526096469"
+  },
+  "8690526096476": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/6476/front_fr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526096506": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526097725": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/7725/front_de.11.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526097978": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/7978/front_en.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526097985": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/7985/front_fr.14.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526098081": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/8081/front_tr.6.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Petito Mini Bol Sütlü Çikolata"
+  },
+  "8690526099644": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/609/9644/front_tr.8.400.jpg",
+    "brand": "Alaska Frigo",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Alaska Frigo Mozaik Çikolata Bar 50 G"
+  },
+  "8690526119977": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526164267": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/616/4267/front_en.18.400.jpg"
+  },
+  "8690526205687": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/620/5687/front_tr.16.400.jpg",
+    "verifiedName": "Eti Burçak Fındık Ezmeli Proteinli Bisküvi 158 G"
+  },
+  "8690526209951": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/620/9951/front_tr.13.400.jpg",
+    "verifiedName": "Karam Gurme Antep Fıstıklı"
+  },
+  "8690526232959": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/623/2959/front_tr.6.400.jpg"
+  },
+  "8690526241791": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526288758": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/628/8758/front_en.18.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Tartini Frambuazlı Turta 114 G"
+  },
+  "8690526292694": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/629/2694/front_tr.15.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Burçak Tahıl Cipsi Fesleğenli"
+  },
+  "8690526316901": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/631/6901/front_tr.8.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Fıstık Ezmeli Kremalı"
+  },
+  "8690526344102": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526351018": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526418087": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526420905": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526437811": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526459400": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/645/9400/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "eti çikolata bol sütlü 60 gr"
+  },
+  "8690526512198": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/651/2198/front_tr.8.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526518596": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/651/8596/front_tr.6.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526522647": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/652/2647/front_tr.8.400.jpg",
+    "brand": "Bazar",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Süt Burger Muzlu 35 G"
+  },
+  "8690526541495": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526549149": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526563053": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/656/3053/front_tr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Popkek Şeftali"
+  },
+  "8690526596372": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/659/6372/front_tr.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Kombo kremalı"
+  },
+  "8690526615684": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/661/5684/front_en.7.400.jpg",
+    "verifiedName": "eti puf gold"
+  },
+  "8690526643298": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/664/3298/front_tr.48.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Benimo Lokmalık Çikolatalı Bisküvi 80 G"
+  },
+  "8690526663418": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/666/3418/front_en.19.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526671284": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/667/1284/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Canga Antep Fıstıklı"
+  },
+  "8690526704777": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526713809": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/671/3809/front_tr.19.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Mini Tablet bol sütlü"
+  },
+  "8690526740744": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/674/0744/front_en.18.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Çikolata Kremalı Pötibör Bisküvi 270 G"
+  },
+  "8690526766386": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/676/6386/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526773391": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526780214": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/678/0214/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526784755": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/678/4755/front_en.9.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Browni Klasik Çikolatalı Fındıklı Kek 40 G"
+  },
+  "8690526786568": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/678/6568/front_tr.19.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Kombo Lokmalık"
+  },
+  "8690526793184": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/679/3184/front_tr.38.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Nero"
+  },
+  "8690526803869": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526822471": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/682/2471/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526829487": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/682/9487/front_tr.16.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Browni Intense Fındıklı 48 G"
+  },
+  "8690526837437": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526854731": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/685/4731/front_tr.8.400.jpg"
+  },
+  "8690526854977": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/685/4977/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526882727": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/688/2727/front_tr.6.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690526932767": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526940649": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/694/0649/front_en.15.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Canga Cookie 45 G"
+  },
+  "8690526954127": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/695/4127/front_tr.16.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Browni Antep Fıstıklı"
+  },
+  "8690526962115": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690526989730": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/698/9730/front_tr.4.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts"
+  },
+  "8690527010839": {
+    "brand": "Pinar",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/052/701/0839/front_tr.4.400.jpg",
+    "verifiedName": "Aç Bitir Hindi Salam"
+  },
+  "8690527010938": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690527020890": {
+    "image": "https://images.openfoodfacts.org/images/products/869/052/702/0890/front_tr.4.400.jpg",
+    "brand": "Pınar",
+    "source": "openfoodfacts",
+    "verifiedName": "Pınar Açbitir Dana Kangal Sucuk 75G"
+  },
+  "8690527020920": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690527022085": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690527030653": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690530001336": {
+    "brand": "Selpak",
+    "source": "title_brand"
+  },
+  "8690530036499": {
+    "brand": "Selpak",
+    "source": "title_brand"
+  },
+  "8690530037946": {
+    "brand": "Solo",
+    "source": "title_brand"
+  },
+  "8690530045361": {
+    "brand": "Selpak",
+    "source": "title_brand"
+  },
+  "8690530066564": {
+    "brand": "Solo",
+    "source": "title_brand"
+  },
+  "8690530077669": {
+    "brand": "Uni Baby",
+    "source": "title_brand"
+  },
+  "8690530078628": {
+    "brand": "Solo",
+    "source": "title_brand"
+  },
+  "8690533003177": {
+    "image": "https://images.openfoodfacts.org/images/products/869/053/300/3177/front_en.41.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Cin Lokmalık 114 G"
+  },
+  "8690533014869": {
+    "brand": "Eti",
+    "source": "title_brand"
+  },
+  "8690533024035": {
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/053/302/4035/front_en.16.400.jpg",
+    "verifiedName": "Eti Balık Kraker 40 G"
+  },
+  "8690533034010": {
+    "image": "https://images.openfoodfacts.org/images/products/869/053/303/4010/front_tr.13.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Crax Sade Çubuk Kraker"
+  },
+  "8690533081137": {
+    "image": "https://images.openfoodfacts.org/images/products/869/053/308/1137/front_en.33.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "Eti Cicibebe Bisküvi 400 G"
+  },
+  "8690533734064": {
+    "image": "https://images.openfoodfacts.org/images/products/869/053/373/4064/front_en.3.400.jpg",
+    "brand": "Eti",
+    "source": "openfoodfacts",
+    "verifiedName": "eti susamlı cubuk"
+  },
+  "8690559019824": {
+    "image": "https://images.openfoodfacts.org/images/products/869/055/901/9824/front_tr.19.400.jpg",
+    "brand": "Dardanel Ton",
+    "source": "openfoodfacts",
+    "verifiedName": "Ton Balığı"
+  },
+  "8690565001011": {
+    "brand": "Dost",
+    "source": "title_brand"
+  },
+  "8690565001028": {
+    "brand": "Birşah",
+    "source": "title_brand"
+  },
+  "8690565006702": {
+    "image": "https://images.openfoodfacts.org/images/products/869/056/500/6702/front_en.18.400.jpg",
+    "brand": "Pınar",
+    "source": "openfoodfacts",
+    "verifiedName": "Pınar Beyaz Tam Yağlı Taze Peynir"
+  },
+  "8690565006832": {
+    "brand": "Pinar",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/056/500/6832/front_en.20.400.jpg",
+    "verifiedName": "Fromage frais Labne"
+  },
+  "8690565011942": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690565019108": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690565028896": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8690572798355": {
+    "brand": "Blendax",
+    "source": "title_brand"
+  },
+  "8690574114214": {
+    "brand": "Fruko",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4214/front_tr.4.400.jpg",
+    "verifiedName": "Fruko Gazoz 2,5 L"
+  },
+  "8690574114245": {
+    "brand": "Fruko",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4245/front_tr.4.400.jpg",
+    "verifiedName": "Fruko Gazoz 250 ml"
+  },
+  "8690574114412": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4412/front_tr.11.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton karpuz ve nane aromalı içecek"
+  },
+  "8690574114443": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4443/front_en.5.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Ice Tea Lemon"
+  },
+  "8690574114450": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4450/front_tr.3.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Mango ve egzotik karışık meyve aromalı içecek"
+  },
+  "8690574114467": {
+    "brand": "Fruko",
+    "source": "title_brand"
+  },
+  "8690574114498": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4498/front_tr.19.400.jpg",
+    "brand": "Pepsi",
+    "source": "openfoodfacts",
+    "verifiedName": "Pepsi Cola"
+  },
+  "8690574114528": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4528/front_tr.38.400.jpg",
+    "brand": "Pepsi",
+    "source": "openfoodfacts",
+    "verifiedName": "2.5 LİTRE PEPSİ"
+  },
+  "8690574114573": {
+    "image": "https://images.openproductsfacts.org/images/products/869/057/411/4573/front_fr.5.400.jpg",
+    "brand": "Pepsi",
+    "source": "openproductsfacts",
+    "verifiedName": "Pepsi Gazlı İçecek 250 ml"
+  },
+  "8690574114641": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4641/front_tr.4.400.jpg",
+    "brand": "Pepsi",
+    "source": "openfoodfacts",
+    "verifiedName": "Pepsi zero sugar"
+  },
+  "8690574114658": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4658/front_tr.19.400.jpg",
+    "brand": "Pepsi",
+    "source": "openfoodfacts",
+    "verifiedName": "Pepsi 330.ml"
+  },
+  "8690574114726": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4726/front_en.27.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "lipton"
+  },
+  "8690574114733": {
+    "brand": "Yedigün",
+    "verifiedName": "YEDİGÜN PORTAKAL",
+    "source": "openfoodfacts"
+  },
+  "8690574114795": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4795/front_tr.48.400.jpg",
+    "brand": "Pepsi",
+    "source": "openfoodfacts",
+    "verifiedName": "Pepsi 1litre"
+  },
+  "8690574114856": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4856/front_tr.20.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Şeftali Aromalı Soğuk Çay 2 L"
+  },
+  "8690574114887": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4887/front_en.10.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Mango ve Egzotik Meyve Soğuk Çay 1 L"
+  },
+  "8690574114894": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4894/front_en.3.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts"
+  },
+  "8690574114900": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4900/front_tr.4.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Karpuz Aromalı Soğuk Çay 1 L"
+  },
+  "8690574114962": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4962/front_tr.5.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton  ice tea peach"
+  },
+  "8690574114979": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/4979/front_tr.7.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "lipton 1.5.lt mango ve egzotik"
+  },
+  "8690574115150": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/5150/front_tr.11.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton şeftali aromalı içecek"
+  },
+  "8690574116744": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/6744/front_tr.12.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Ice Tea Tropikal"
+  },
+  "8690574116850": {
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "lipton ahududu"
+  },
+  "8690574118458": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/8458/front_tr.4.400.jpg",
+    "brand": "Stıng",
+    "source": "openfoodfacts",
+    "verifiedName": "Sting Enerji İçeceği 500 ml"
+  },
+  "8690574118786": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/8786/front_en.6.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Sparkling Buzlu Çay Limon ve Yuzu 1 L"
+  },
+  "8690574118793": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/8793/front_tr.7.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Sparkling Tropikal Meyve"
+  },
+  "8690574118809": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/8809/front_tr.4.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Sparkling Buzlu Çay Tropikal Meyve 1 L"
+  },
+  "8690574119080": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/411/9080/front_tr.4.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Karpuz Aromalı Soğuk Çay 1 L"
+  },
+  "8690574119233": {
+    "brand": "Lipton",
+    "source": "title_brand"
+  },
+  "8690574119875": {
+    "brand": "Fruko",
+    "source": "title_brand"
+  },
+  "8690574120048": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/412/0048/front_tr.4.400.jpg",
+    "brand": "Lipton",
+    "source": "openfoodfacts",
+    "verifiedName": "Lipton Ice Tea Şeftali Aromalı Soğuk Çay 1 L"
+  },
+  "8690577018120": {
+    "brand": "Söke",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/057/701/8120/front_tr.13.400.jpg"
+  },
+  "8690579003339": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/900/3339/front_en.7.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "Filiz Spagetti"
+  },
+  "8690579024938": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/902/4938/front_tr.18.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "Filiz Sade Şehriye Makarna"
+  },
+  "8690579027939": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/902/7939/front_en.27.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "Tel şehriye"
+  },
+  "8690579048934": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/904/8934/front_en.14.400.jpg",
+    "brand": "Barilla",
+    "source": "openfoodfacts",
+    "verifiedName": "Filiz Boncuk Makarna 500 G"
+  },
+  "8690579054935": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/905/4935/front_tr.7.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "İnce Uzun Makarna"
+  },
+  "8690579063937": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/906/3937/front_tr.10.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "Filiz Yüksük Makarna 500 G"
+  },
+  "8690579993128": {
+    "image": "https://images.openfoodfacts.org/images/products/869/057/999/3128/front_en.8.400.jpg",
+    "brand": "Filiz",
+    "source": "openfoodfacts",
+    "verifiedName": "Filiz Kelebek Makarna 500 G"
+  },
+  "8690624003253": {
+    "brand": "Cheetos",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/062/400/3253/front_tr.4.400.jpg",
+    "verifiedName": "Cheetos Fıstıklı/Peynirli/Biftekli Midi Mısır Cipsi 60 G"
+  },
+  "8690624101874": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/1874/front_tr.7.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "Klasik"
+  },
+  "8690624101881": {
+    "brand": "Ruffles",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/1881/front_nl.3.400.jpg"
+  },
+  "8690624103175": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3175/front_tr.3.400.jpg",
+    "brand": "Ruffles",
+    "source": "openfoodfacts",
+    "verifiedName": "Ruffles Ketçap"
+  },
+  "8690624103298": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3298/front_en.17.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "lay's"
+  },
+  "8690624103434": {
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3434/front_ru.49.400.jpg",
+    "verifiedName": "Lays Fırından Mevsim Yeşillikli birlik"
+  },
+  "8690624103533": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3533/front_en.10.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "Klasik Sade Patates Cipsi"
+  },
+  "8690624103540": {
+    "brand": "Lay's",
+    "source": "title_brand"
+  },
+  "8690624103557": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3557/front_tr.3.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "Yoğurt & Mevsim Yeşillikleri Çeşnili birlik"
+  },
+  "8690624103564": {
+    "brand": "Ruffles",
+    "source": "title_brand"
+  },
+  "8690624103571": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3571/front_en.10.400.jpg",
+    "brand": "Ruffles",
+    "source": "openfoodfacts",
+    "verifiedName": "Ruffles ketchup birlik"
+  },
+  "8690624103588": {
+    "brand": "Ruffles",
+    "source": "title_brand"
+  },
+  "8690624103694": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/3694/front_tr.19.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "Lay’s Fırından Parti Boy 134 G"
+  },
+  "8690624105407": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/410/5407/front_tr.4.400.jpg",
+    "brand": "Lay's",
+    "source": "openfoodfacts",
+    "verifiedName": "Yoğurt ve mevsim yeşillikli"
+  },
+  "8690624106244": {
+    "brand": "Lay's",
+    "source": "title_brand"
+  },
+  "8690624106435": {
+    "brand": "Lay's",
+    "source": "title_brand"
+  },
+  "8690624106473": {
+    "brand": "Lay's",
+    "source": "title_brand"
+  },
+  "8690624202281": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/2281/front_fr.12.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "doritos"
+  },
+  "8690624202762": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/2762/front_en.4.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "Doritos nacho"
+  },
+  "8690624202779": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/2779/front_en.6.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "Doritos hot corn"
+  },
+  "8690624203394": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/3394/front_en.6.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "doritos30gram"
+  },
+  "8690624203622": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/3622/front_tr.5.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "doritos"
+  },
+  "8690624204339": {
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/062/420/4339/front_tr.9.400.jpg",
+    "verifiedName": "Doritos storm flamin Hot"
+  },
+  "8690624204360": {
+    "brand": "Lay's",
+    "source": "title_brand"
+  },
+  "8690624302325": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/2325/front_tr.26.400.jpg",
+    "brand": "Çerezza",
+    "source": "openfoodfacts"
+  },
+  "8690624303490": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/3490/front_tr.26.400.jpg",
+    "brand": "Cerezza",
+    "source": "openfoodfacts",
+    "verifiedName": "Çerezza popcorn"
+  },
+  "8690624303506": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/3506/front_tr.26.400.jpg",
+    "brand": "Çerezza",
+    "source": "openfoodfacts",
+    "verifiedName": "Çerezza Kokteyl"
+  },
+  "8690624303582": {
+    "brand": "Cheetos",
+    "source": "openfoodfacts",
+    "verifiedName": "Çıtırcık"
+  },
+  "8690624304695": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/4695/front_tr.12.400.jpg",
+    "brand": "Cheetos",
+    "source": "openfoodfacts",
+    "verifiedName": "Yer Fıstıklı"
+  },
+  "8690624304718": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/4718/front_en.3.400.jpg",
+    "brand": "Cheetos",
+    "source": "openfoodfacts",
+    "verifiedName": "Biftek ve Soğan Aromalı Mısır Çerezi"
+  },
+  "8690624304824": {
+    "brand": "Cheetos",
+    "source": "title_brand"
+  },
+  "8690624305470": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/430/5470/front_en.10.400.jpg",
+    "brand": "Doritos",
+    "source": "openfoodfacts",
+    "verifiedName": "Twist"
+  },
+  "8690624305524": {
+    "brand": "Cheetos",
+    "source": "title_brand"
+  },
+  "8690624900439": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8690624900446": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8690624900453": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8690624900590": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8690627021209": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/702/1209/front_en.31.400.jpg",
+    "brand": "Kurukahveci Mehmet Efendi",
+    "source": "openfoodfacts",
+    "verifiedName": "Kurukahveci Mehmet Efendi Türk Kahvesi 100 G"
+  },
+  "8690629300203": {
+    "image": "https://images.openfoodfacts.org/images/products/869/062/930/0203/front_fr.3.400.jpg",
+    "brand": "Dr. Oetker",
+    "source": "openfoodfacts",
+    "verifiedName": "Maya"
+  },
+  "8690629301026": {
+    "brand": "Dr. Oetker",
+    "source": "title_brand"
+  },
+  "8690629302528": {
+    "brand": "Dr. Oetker",
+    "source": "title_brand"
+  },
+  "8690629448127": {
+    "brand": "Dr. Oetker",
+    "source": "title_brand"
+  },
+  "8690629448349": {
+    "brand": "Dr. Oetker",
+    "source": "title_brand"
+  },
+  "8690632018799": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/201/8799/front_tr.23.400.jpg",
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "verifiedName": "Nescafe  3ü1 arada"
+  },
+  "8690632018898": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/201/8898/front_en.26.400.jpg",
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "verifiedName": "Nescafe 2si bir arada"
+  },
+  "8690632018935": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/201/8935/front_tr.3.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Nescafe extra",
+    "brand": "Nescafé"
+  },
+  "8690632018959": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690632020440": {
+    "brand": "Nestlé",
+    "source": "title_brand"
+  },
+  "8690632021454": {
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/202/1454/front_en.15.400.jpg",
+    "verifiedName": "8690632021454"
+  },
+  "8690632037134": {
+    "brand": "Nestlé",
+    "source": "title_brand"
+  },
+  "8690632042145": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690632048031": {
+    "brand": "Nestlé",
+    "source": "title_brand"
+  },
+  "8690632049601": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/204/9601/front_fr.3.400.jpg",
+    "brand": "Nestlé",
+    "source": "openfoodfacts",
+    "verifiedName": "Nesquik cacao milk"
+  },
+  "8690632059150": {
+    "brand": "Nestlé",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/205/9150/front_en.47.400.jpg"
+  },
+  "8690632712123": {
+    "brand": "Nestlé",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/271/2123/front_en.53.400.jpg"
+  },
+  "8690632712871": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690632762128": {
+    "brand": "Nestlé",
+    "source": "title_brand"
+  },
+  "8690632762869": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/276/2869/front_en.27.400.jpg",
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "verifiedName": "Nescafe Xpress Orijinal Soğuk Kahve 250 ml"
+  },
+  "8690632762876": {
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/276/2876/front_en.20.400.jpg",
+    "verifiedName": "Nescafe Xpress Kakaolu Soğuk Kahve 250 ml"
+  },
+  "8690632762883": {
+    "brand": "Nescafé",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/276/2883/front_tr.29.400.jpg",
+    "verifiedName": "8690632762883"
+  },
+  "8690632762920": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690632763071": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690632763088": {
+    "brand": "Nescafé",
+    "source": "title_brand"
+  },
+  "8690635030163": {
+    "brand": "Tat",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/503/0163/front_tr.9.400.jpg",
+    "verifiedName": "Tat Domates Salçası 830 G"
+  },
+  "8690635030361": {
+    "brand": "Tat",
+    "source": "title_brand"
+  },
+  "8690635061174": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/506/1174/front_en.3.400.jpg",
+    "brand": "Tat",
+    "source": "openfoodfacts",
+    "verifiedName": "Süt Mısır"
+  },
+  "8690635151554": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/515/1554/front_en.3.400.jpg",
+    "brand": "Tat",
+    "source": "openfoodfacts",
+    "verifiedName": "TAT -  KETÇAP"
+  },
+  "8690635151561": {
+    "brand": "Tat",
+    "source": "title_brand"
+  },
+  "8690635190379": {
+    "brand": "Tat",
+    "source": "title_brand"
+  },
+  "8690635190478": {
+    "brand": "Tat",
+    "source": "title_brand"
+  },
+  "8690635260652": {
+    "brand": "Tat",
+    "source": "title_brand"
+  },
+  "8690637018565": {
+    "brand": "Knorr",
+    "source": "title_brand"
+  },
+  "8690637534102": {
+    "brand": "Omo",
+    "source": "title_brand"
+  },
+  "8690637640698": {
+    "brand": "Omo",
+    "source": "title_brand"
+  },
+  "8690637687419": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690637687662": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690637712135": {
+    "brand": "Orkide",
+    "source": "title_brand"
+  },
+  "8690637719769": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690637719783": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690637720888": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/772/0888/front_tr.5.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Vienetta"
+  },
+  "8690637812309": {
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/781/2309/front_tr.5.400.jpg",
+    "verifiedName": "Knorr Kremalı Domates Çorbası 69 G"
+  },
+  "8690637812316": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/781/2316/front_tr.5.400.jpg",
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "verifiedName": "Knorr Şehriyeli Tavuk Çorbası 51 G"
+  },
+  "8690637812323": {
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/781/2323/front_en.9.400.jpg",
+    "verifiedName": "Knorr Kremalı Mantar Çorbası 63 G"
+  },
+  "8690637820021": {
+    "brand": "Cornetto",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/782/0021/front_en.12.400.jpg",
+    "verifiedName": "Cornetto Classico Çikolata 125 Ml"
+  },
+  "8690637820052": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/782/0052/front_tr.7.400.jpg",
+    "verifiedName": "algida cornetto classico kaymaklı"
+  },
+  "8690637846908": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/784/6908/front_en.18.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "algida klasik vanilya"
+  },
+  "8690637846915": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/784/6915/front_en.8.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Classics Antep Fıstığı 65 ml"
+  },
+  "8690637846922": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/784/6922/front_en.14.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Classics Kakao 65 Ml"
+  },
+  "8690637852053": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/785/2053/front_en.13.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Nogger Sandwich Çikolata Karamel 145 ml"
+  },
+  "8690637860355": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/786/0355/front_en.11.400.jpg",
+    "verifiedName": "Magnum Classic 100 ml"
+  },
+  "8690637860362": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690637860379": {
+    "brand": "Magnum",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/786/0379/front_en.6.400.jpg",
+    "verifiedName": "magnum beyaz"
+  },
+  "8690637860393": {
+    "brand": "Magnum",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/786/0393/front_en.10.400.jpg",
+    "verifiedName": "Magnum Double Karadut & Böğürtlen 95 ml"
+  },
+  "8690637860409": {
+    "brand": "Magnum",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/786/0409/front_en.9.400.jpg",
+    "verifiedName": "Magnum Double Çikolata 95 ml"
+  },
+  "8690637864728": {
+    "brand": "Knorr",
+    "source": "title_brand"
+  },
+  "8690637865275": {
+    "brand": "Knorr",
+    "source": "title_brand"
+  },
+  "8690637871375": {
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/787/1375/front_tr.8.400.jpg"
+  },
+  "8690637874154": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/787/4154/front_en.4.400.jpg",
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "verifiedName": "Knorr Tavuk Bulyon 12'li"
+  },
+  "8690637874161": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/787/4161/front_tr.4.400.jpg",
+    "brand": "Knorr",
+    "source": "openfoodfacts",
+    "verifiedName": "Knorr Et Bulyon 12'li"
+  },
+  "8690637878077": {
+    "brand": "Algida",
+    "image": "https://images.openfoodfacts.org/images/products/869/063/787/8077/front_tr.4.400.jpg",
+    "verifiedName": "Algida Keyif Vişne Limon 750 ml",
+    "source": "openfoodfacts"
+  },
+  "8690637878121": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/787/8121/front_tr.4.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Keyif Antep Fıstığı Vanilya 750 ml"
+  },
+  "8690637892660": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/789/2660/front_tr.13.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Keyif Kornet Kakao Vanilya"
+  },
+  "8690637895166": {
+    "brand": "Domestos",
+    "source": "title_brand"
+  },
+  "8690637899225": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/789/9225/front_en.5.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Conboo Kakao Vanilya 60 ml"
+  },
+  "8690637899249": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/789/9249/front_tr.4.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Conboo Çilek Vanilya 60 Ml"
+  },
+  "8690637900419": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/790/0419/front_tr.8.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Twitter Ocean"
+  },
+  "8690637900426": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/790/0426/front_tr.8.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Twitter Forest"
+  },
+  "8690637910685": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/791/0685/front_tr.8.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Maraş Usulü Kesme 650 ml"
+  },
+  "8690637939907": {
+    "image": "https://images.openfoodfacts.org/images/products/869/063/793/9907/front_tr.5.400.jpg",
+    "brand": "Algida",
+    "source": "openfoodfacts",
+    "verifiedName": "Algida Keyif Fıstık Vanilya Kakao 1400 ml"
+  },
+  "8690637971372": {
+    "brand": "Omo",
+    "source": "title_brand"
+  },
+  "8690690178732": {
+    "brand": "Aroma",
+    "source": "title_brand"
+  },
+  "8690766009205": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/600/9205/front_en.59.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Çizi Peynirli Kraker"
+  },
+  "8690766050078": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/605/0078/front_tr.7.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Coco star atıştırmalık"
+  },
+  "8690766109981": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/610/9981/front_en.3.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Kremalı Sandviç Bisküvi"
+  },
+  "8690766149949": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/614/9949/front_tr.32.400.jpg",
+    "brand": "Ülker",
+    "source": "openfoodfacts",
+    "verifiedName": "Caramio Karamel"
+  },
+  "8690767160127": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/716/0127/front_en.34.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş Kaymaksız Yoğurt 1000 G"
+  },
+  "8690767160189": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/716/0189/front_en.14.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Ayran"
+  },
+  "8690767670053": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/0053/front_en.16.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş süt 1 litre yarım yağlı"
+  },
+  "8690767670206": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/0206/front_en.9.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts"
+  },
+  "8690767670268": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/0268/front_tr.3.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Kaymaksız Yoğurt"
+  },
+  "8690767670671": {
+    "image": "https://images.openproductsfacts.org/images/products/869/076/767/0671/front_tr.11.400.jpg",
+    "source": "openproductsfacts",
+    "verifiedName": "büyümixs 2li"
+  },
+  "8690767671029": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/1029/front_ar.11.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "Kaşar Peyniri"
+  },
+  "8690767671081": {
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş ayran"
+  },
+  "8690767675089": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/5089/front_en.17.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Süzme Peynir"
+  },
+  "8690767675225": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/767/5225/front_tr.13.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Sütaş Süzme Peynir 250 G"
+  },
+  "8690767710025": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/771/0025/front_tr.10.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "tatlım"
+  },
+  "8690767710469": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/771/0469/front_en.10.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Labne Peyniri"
+  },
+  "8690767714450": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/771/4450/front_fr.3.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Ayran"
+  },
+  "8690767714924": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/771/4924/front_en.15.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Kaymaksız Yoğurt"
+  },
+  "8690767716034": {
+    "image": "https://images.openfoodfacts.org/images/products/869/076/771/6034/front_fr.14.400.jpg",
+    "brand": "Sütaş",
+    "source": "openfoodfacts",
+    "verifiedName": "Süt"
+  },
+  "8690770322857": {
+    "brand": "Pakmaya",
+    "source": "title_brand"
+  },
+  "8690771120209": {
+    "image": "https://images.openfoodfacts.org/images/products/869/077/112/0209/front_en.12.400.jpg",
+    "brand": "Billur",
+    "source": "openfoodfacts",
+    "verifiedName": "Billur Tuz Rafine İyotlu Sofra Tuzu 750 G"
+  },
+  "8690778655025": {
+    "brand": "Balküpü",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/077/865/5025/front_tr.17.400.jpg",
+    "verifiedName": "Bal Küpü Küp Şeker 1 Kg"
+  },
+  "8690778655711": {
+    "brand": "Balküpü",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/077/865/5711/front_tr.4.400.jpg",
+    "verifiedName": "Balküpü Toz Şeker 1 Kg"
+  },
+  "8690784812115": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8690787111017": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787111024": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787111031": {
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/078/711/1031/front_en.16.400.jpg",
+    "verifiedName": "Tadım Antep Fıstığı 180 G"
+  },
+  "8690787121016": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787121023": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787131022": {
+    "brand": "Tadim",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/078/713/1022/front_en.10.400.jpg",
+    "verifiedName": "Tadım Kavrulmuş Tuzlu Yer Fıstığı 90 G"
+  },
+  "8690787131039": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787131077": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/713/1077/front_tr.9.400.jpg",
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "verifiedName": "Kavrulmuş Tuzlu Yer Fıstığı"
+  },
+  "8690787141014": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787141021": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787141038": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787151020": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787161029": {
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/078/716/1029/front_tr.3.400.jpg",
+    "verifiedName": "Tuzlu Sarı Leblebi"
+  },
+  "8690787171011": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787171080": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787181096": {
+    "brand": "Tadim",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/078/718/1096/front_en.3.400.jpg",
+    "verifiedName": "Mixed Cocktail"
+  },
+  "8690787181218": {
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/078/718/1218/front_en.7.400.jpg",
+    "verifiedName": "Tadım Festival 180 G"
+  },
+  "8690787181249": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787181287": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787181331": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787191026": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787191040": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787231036": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787251010": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/725/1010/front_fr.19.400.jpg",
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "verifiedName": "Kavrulmuş Siyah Ay Çekirdeği"
+  },
+  "8690787261033": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/726/1033/front_fr.21.400.jpg",
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "verifiedName": "Kavrulmuş Ay Çekirdeği"
+  },
+  "8690787281048": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787301029": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787311028": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787321102": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787341032": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787351024": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787411018": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787471012": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787501016": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/750/1016/front_en.15.400.jpg",
+    "brand": "Tadim",
+    "source": "openfoodfacts",
+    "verifiedName": "Tadimca"
+  },
+  "8690787511015": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/751/1015/front_en.17.400.jpg",
+    "brand": "Tadim",
+    "source": "openfoodfacts",
+    "verifiedName": "Tadım Fındıklı Bar"
+  },
+  "8690787541012": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/754/1012/front_en.33.400.jpg",
+    "brand": "Tadım",
+    "source": "openfoodfacts",
+    "verifiedName": "Tadımca Yer Fıstıklı Bar"
+  },
+  "8690787561010": {
+    "image": "https://images.openfoodfacts.org/images/products/869/078/756/1010/front_tr.22.400.jpg",
+    "brand": "Tadim",
+    "source": "openfoodfacts",
+    "verifiedName": "Tadım Sportif Bar"
+  },
+  "8690787611036": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690787641064": {
+    "brand": "Tadım",
+    "source": "title_brand"
+  },
+  "8690793020068": {
+    "image": "https://images.openfoodfacts.org/images/products/869/079/302/0068/front_tr.3.400.jpg",
+    "brand": "Erikli",
+    "source": "openfoodfacts",
+    "verifiedName": "erikli 0,5 su"
+  },
+  "8690799020581": {
+    "image": "https://images.openfoodfacts.org/images/products/869/079/902/0581/front_tr.11.400.jpg",
+    "brand": "Metin",
+    "source": "openfoodfacts"
+  },
+  "8690802028528": {
+    "brand": "Porçöz",
+    "source": "title_brand"
+  },
+  "8690843095572": {
+    "image": "https://images.openfoodfacts.org/images/products/869/084/309/5572/front_en.5.400.jpg",
+    "brand": "Bahçıvan",
+    "source": "openfoodfacts"
+  },
+  "8690843095602": {
+    "image": "https://images.openfoodfacts.org/images/products/869/084/309/5602/front_tr.4.400.jpg",
+    "brand": "Bahçıvan",
+    "source": "openfoodfacts",
+    "verifiedName": "Bahçıvan Çeçil Peyniri 200 G"
+  },
+  "8690876010016": {
+    "image": "https://images.openfoodfacts.org/images/products/869/087/601/0016/front_en.6.400.jpg",
+    "brand": "Yudum",
+    "source": "openfoodfacts",
+    "verifiedName": "Yudum Ayçiçek Yağı 1 L"
+  },
+  "8690998151857": {
+    "image": "https://images.openfoodfacts.org/images/products/869/099/815/1857/front_en.8.400.jpg",
+    "brand": "Balparmak",
+    "source": "openfoodfacts",
+    "verifiedName": "Flower Honey"
+  },
+  "8691058005769": {
+    "image": "https://images.openfoodfacts.org/images/products/869/105/800/5769/front_tr.4.400.jpg",
+    "brand": "Sirma",
+    "source": "openfoodfacts",
+    "verifiedName": "Lemon Mineral Water"
+  },
+  "8691058005776": {
+    "brand": "Sırma",
+    "source": "title_brand"
+  },
+  "8691058005783": {
+    "brand": "Sırma",
+    "source": "title_brand"
+  },
+  "8691058005813": {
+    "brand": "Sırma",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/105/800/5813/front_en.9.400.jpg",
+    "verifiedName": "Sırma +C Mango Ananas Aromalı Mineralli İçecek 200 ml"
+  },
+  "8691216020627": {
+    "brand": "Haribo",
+    "source": "title_brand"
+  },
+  "8691216022010": {
+    "brand": "Haribo",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/121/602/2010/front_bn.42.400.jpg",
+    "verifiedName": "Haribo Happy Cola 80 G"
+  },
+  "8691216022027": {
+    "image": "https://images.openfoodfacts.org/images/products/869/121/602/2027/front_fr.46.400.jpg",
+    "brand": "Haribo",
+    "source": "openfoodfacts",
+    "verifiedName": "Haribo Starmix 80 G"
+  },
+  "8691216097148": {
+    "image": "https://images.openfoodfacts.org/images/products/869/121/609/7148/front_ja.43.400.jpg",
+    "brand": "Haribo",
+    "source": "openfoodfacts",
+    "verifiedName": "Haribo Chamallows 70 G"
+  },
+  "8691216106604": {
+    "image": "https://images.openfoodfacts.org/images/products/869/121/610/6604/front_en.7.400.jpg",
+    "brand": "Haribo",
+    "source": "openfoodfacts",
+    "verifiedName": "Chamallows"
+  },
+  "8691316522007": {
+    "brand": "Eker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/131/652/2007/front_tr.9.400.jpg",
+    "verifiedName": "Eker Keşkül 150 G"
+  },
+  "8691316522014": {
+    "brand": "Eker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/131/652/2014/front_de.13.400.jpg",
+    "verifiedName": "Eker Sütlaç 150 G"
+  },
+  "8691316522021": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8691316522038": {
+    "brand": "Eker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/131/652/2038/front_en.21.400.jpg",
+    "verifiedName": "Eker Sakızlı Muhallebi 150 G"
+  },
+  "8691316522052": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8691316522236": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8691316523400": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8691316523417": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8691316525022": {
+    "brand": "Eker",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/131/652/5022/front_en.10.400.jpg"
+  },
+  "8691375608551": {
+    "image": "https://images.openfoodfacts.org/images/products/869/137/560/8551/front_tr.14.400.jpg",
+    "brand": "Teremyağ",
+    "source": "openfoodfacts",
+    "verifiedName": "Terem Kase Margarin 250 G"
+  },
+  "8691381000486": {
+    "image": "https://images.openfoodfacts.org/images/products/869/138/100/0486/front_en.38.400.jpg",
+    "brand": "Beypazarı",
+    "source": "openfoodfacts",
+    "verifiedName": "Beypazarı Doğal Maden Suyu"
+  },
+  "8691381000493": {
+    "brand": "Beypazarı",
+    "source": "title_brand",
+    "image": "https://images.openfoodfacts.org/images/products/869/138/100/0493/front_tr.7.400.jpg",
+    "verifiedName": "BEYPAZARI LİMONLU SODA"
+  },
+  "8691381000516": {
+    "brand": "Beypazarı",
+    "source": "title_brand"
+  },
+  "8691381000523": {
+    "brand": "Beypazarı",
+    "source": "title_brand"
+  },
+  "8691381000578": {
+    "brand": "Beypazarı",
+    "source": "title_brand"
+  },
+  "8691381000592": {
+    "brand": "Beypazari",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/138/100/0592/front_tr.4.400.jpg",
+    "verifiedName": "Beypazarı mango ananas aromalı soda"
+  },
+  "8691381000721": {
+    "image": "https://images.openfoodfacts.org/images/products/869/138/100/0721/front_tr.4.400.jpg",
+    "brand": "Beypazarı",
+    "source": "openfoodfacts",
+    "verifiedName": "Co’ala Lime ve Baharat Aromalı Zengin Mineralli Gazlı İçecek"
+  },
+  "8691381000806": {
+    "brand": "Beypazarı",
+    "source": "title_brand"
+  },
+  "8691477400145": {
+    "brand": "Patos",
+    "source": "title_brand"
+  },
+  "8691573001284": {
+    "brand": "Burcu",
+    "source": "title_brand"
+  },
+  "8691573006418": {
+    "brand": "Burcu",
+    "source": "title_brand"
+  },
+  "8691573011269": {
+    "brand": "Burcu",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/157/301/1269/front_en.32.400.jpg",
+    "verifiedName": "Garnitür Konservesi"
+  },
+  "8691573018190": {
+    "brand": "Burcu",
+    "source": "title_brand"
+  },
+  "8691637030014": {
+    "image": "https://images.openfoodfacts.org/images/products/869/163/703/0014/front_tr.10.400.jpg",
+    "brand": "Özkaynak",
+    "source": "openfoodfacts",
+    "verifiedName": "Doğal Mineralli Maden Suyu"
+  },
+  "8691707036014": {
+    "brand": "Şölen",
+    "source": "title_brand"
+  },
+  "8691707036694": {
+    "brand": "Şölen",
+    "source": "title_brand"
+  },
+  "8691707079660": {
+    "brand": "Şölen",
+    "source": "title_brand"
+  },
+  "8691707087962": {
+    "brand": "Şölen",
+    "source": "title_brand"
+  },
+  "8691707140193": {
+    "image": "https://images.openfoodfacts.org/images/products/869/170/714/0193/front_en.33.400.jpg",
+    "brand": "Şölen",
+    "source": "openfoodfacts",
+    "verifiedName": "Biscolata Stix Sütlü 40 G"
+  },
+  "8692639130016": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8692971023205": {
+    "brand": "İçim",
+    "source": "openfoodfacts"
+  },
+  "8692971031347": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/103/1347/front_tr.4.400.jpg",
+    "source": "openfoodfacts"
+  },
+  "8692971071107": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/107/1107/front_tr.25.400.jpg",
+    "brand": "Link",
+    "source": "openfoodfacts",
+    "verifiedName": "ÇİLEKLİ LİNK"
+  },
+  "8692971095011": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/109/5011/front_tr.12.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim süt 1 litre tam yağlı"
+  },
+  "8692971412122": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/141/2122/front_en.26.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts"
+  },
+  "8692971413075": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/141/3075/front_en.14.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim süt 1 litre yarım yağlı"
+  },
+  "8692971421155": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/142/1155/front_tr.3.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "içim kaymaksiz yoğurt 500"
+  },
+  "8692971428451": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/142/8451/front_tr.4.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts"
+  },
+  "8692971430898": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/143/0898/front_en.11.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Labne 180 G"
+  },
+  "8692971433561": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/143/3561/front_tr.14.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Süzme Peynir 500 G"
+  },
+  "8692971434308": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/143/4308/front_tr.5.400.jpg",
+    "brand": "Ice Break",
+    "source": "openfoodfacts"
+  },
+  "8692971435701": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/143/5701/front_tr.3.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "Ye bitir"
+  },
+  "8692971435794": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/143/5794/front_en.3.400.jpg",
+    "brand": "Ice Break",
+    "source": "openfoodfacts",
+    "verifiedName": "Ice break Vanilya Latte"
+  },
+  "8692971441535": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/144/1535/front_en.10.400.jpg",
+    "brand": "İçim Şef",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim Şef %18 Yağlı Krema 200 Ml"
+  },
+  "8692971478791": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/147/8791/front_tr.11.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim İçimino Çikolatalı Süt 180 Ml"
+  },
+  "8692971478814": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/147/8814/front_fr.16.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim İçimino Çilekli Süt 180 Ml"
+  },
+  "8692971478821": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/147/8821/front_tr.4.400.jpg",
+    "brand": "İçim",
+    "source": "openfoodfacts",
+    "verifiedName": "İçim süt 180 muzlu"
+  },
+  "8692971482842": {
+    "image": "https://images.openfoodfacts.org/images/products/869/297/148/2842/front_tr.3.400.jpg",
+    "brand": "Masterini",
+    "source": "openfoodfacts",
+    "verifiedName": "Masterini mayonez"
+  },
+  "8693029604674": {
+    "brand": "Elvan",
+    "source": "title_brand"
+  },
+  "8693029612211": {
+    "brand": "Elvan",
+    "source": "title_brand"
+  },
+  "8693354001216": {
+    "image": "https://images.openfoodfacts.org/images/products/869/335/400/1216/front_tr.6.400.jpg",
+    "brand": "Doğanay",
+    "source": "openfoodfacts"
+  },
+  "8696368005768": {
+    "image": "https://images.openfoodfacts.org/images/products/869/636/800/5768/front_tr.3.400.jpg",
+    "brand": "Danone",
+    "source": "openfoodfacts",
+    "verifiedName": "Orman Meyveli Yogurt"
+  },
+  "8696368005775": {
+    "brand": "Danone",
+    "source": "openfoodfacts",
+    "verifiedName": "Meyveli Yoğurt Çilekli"
+  },
+  "8696368011332": {
+    "image": "https://images.openfoodfacts.org/images/products/869/636/801/1332/front_en.9.400.jpg",
+    "brand": "Activia",
+    "source": "openfoodfacts",
+    "verifiedName": "Activia"
+  },
+  "8696368011349": {
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/636/801/1349/front_tr.3.400.jpg",
+    "verifiedName": "doğal probiotic"
+  },
+  "8696368011356": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368011516": {
+    "brand": "Activia",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/636/801/1516/front_tr.6.400.jpg",
+    "verifiedName": "Activia Doğal Probiyotik Orman Meyveli Yoğurt 4X100 G"
+  },
+  "8696368232546": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368271484": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368271514": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368271521": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368906782": {
+    "brand": "Danone",
+    "source": "title_brand"
+  },
+  "8696368944524": {
+    "image": "https://images.openfoodfacts.org/images/products/869/636/894/4524/front_tr.15.400.jpg",
+    "brand": "Danone",
+    "source": "openfoodfacts",
+    "verifiedName": "Danone mix ktırlı"
+  },
+  "8696918033890": {
+    "brand": "Hayat",
+    "source": "title_brand"
+  },
+  "8696918033906": {
+    "brand": "Hayat",
+    "source": "title_brand"
+  },
+  "8696918033913": {
+    "brand": "Hayat",
+    "source": "title_brand"
+  },
+  "8697071100139": {
+    "image": "https://images.openfoodfacts.org/images/products/869/707/110/0139/front_tr.4.400.jpg",
+    "source": "openfoodfacts"
+  },
+  "8697071100511": {
+    "brand": "Pınar",
+    "source": "title_brand"
+  },
+  "8697447042063": {
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/869/744/704/2063/front_tr.3.400.jpg",
+    "verifiedName": "Kahve Dünyası"
+  },
+  "8697448840378": {
+    "image": "https://images.openfoodfacts.org/images/products/869/744/884/0378/front_fr.3.400.jpg",
+    "source": "openfoodfacts"
+  },
+  "8697448890045": {
+    "image": "https://images.openfoodfacts.org/images/products/869/744/889/0045/front_tr.18.400.jpg",
+    "brand": "Niğde Gazozu",
+    "source": "openfoodfacts",
+    "verifiedName": "Niğde Gazozu Gazoz"
+  },
+  "8697471720005": {
+    "brand": "Namet",
+    "source": "title_brand"
+  },
+  "8697471720555": {
+    "brand": "Namet",
+    "source": "title_brand"
+  },
+  "8697471720586": {
+    "brand": "Namet",
+    "source": "title_brand"
+  },
+  "8697471720609": {
+    "brand": "Namet",
+    "source": "title_brand"
+  },
+  "8697471724379": {
+    "image": "https://images.openfoodfacts.org/images/products/869/747/172/4379/front_en.50.400.jpg",
+    "brand": "Namet",
+    "source": "openfoodfacts",
+    "verifiedName": "Namet Hindi Füme 7/24 60 G"
+  },
+  "8697471727493": {
+    "brand": "Namet",
+    "source": "title_brand"
+  },
+  "8697520001086": {
+    "brand": "Saka",
+    "source": "title_brand"
+  },
+  "8697520100062": {
+    "brand": "Cola Turka",
+    "source": "title_brand"
+  },
+  "8697520101014": {
+    "image": "https://images.openfoodfacts.org/images/products/869/752/010/1014/front_tr.18.400.jpg",
+    "source": "openfoodfacts",
+    "verifiedName": "1 litre colaturka",
+    "brand": "Cola Turka"
+  },
+  "8697520101021": {
+    "image": "https://images.openfoodfacts.org/images/products/869/752/010/1021/front_tr.25.400.jpg",
+    "brand": "Cola Turka",
+    "source": "openfoodfacts",
+    "verifiedName": "Cola Turka"
+  },
+  "8697520104053": {
+    "image": "https://images.openfoodfacts.org/images/products/869/752/010/4053/front_tr.3.400.jpg",
+    "brand": "Çamlıca",
+    "source": "openfoodfacts",
+    "verifiedName": "ÇAMLICA 200 ML GAZOZ"
+  },
+  "8697520108037": {
+    "image": "https://images.openfoodfacts.org/images/products/869/752/010/8037/front_tr.3.400.jpg",
+    "source": "openfoodfacts",
+    "brand": "Saka"
+  },
+  "8697520108051": {
+    "brand": "Saka",
+    "source": "title_brand"
+  },
+  "8697613788054": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8697713836068": {
+    "brand": "Asperox",
+    "source": "openproductsfacts",
+    "image": "https://images.openproductsfacts.org/images/products/869/771/383/6068/front_ar.13.400.jpg"
+  },
+  "8697980764002": {
+    "image": "https://images.openfoodfacts.org/images/products/869/798/076/4002/front_tr.4.400.jpg",
+    "brand": "Cumhuriyet",
+    "source": "openfoodfacts",
+    "verifiedName": "Cumhuriyet Dana Kangal Sucuk 350 G"
+  },
+  "8698595230050": {
+    "brand": "Eker",
+    "source": "title_brand"
+  },
+  "8699141157104": {
+    "brand": "Şölen",
+    "source": "title_brand"
+  },
+  "8699270013418": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/001/3418/front_en.7.400.jpg",
+    "brand": "Kahve Dunyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Gofrik"
+  },
+  "8699270017638": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/001/7638/front_tr.3.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Tambol Sütlü Bütün Antep Fıstıklı Çikolata"
+  },
+  "8699270017874": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/001/7874/front_tr.8.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Tambol Fındıklı Sütlü Çikolata"
+  },
+  "8699270020393": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/002/0393/front_tr.6.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Nello Fındık Ezmesi ve Bütün Fındıklı Sütlü Çikolata"
+  },
+  "8699270023547": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/002/3547/front_tr.18.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Tambol Bademli Krokanlı Dolgulu Sütlü Çikolata"
+  },
+  "8699270023585": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/002/3585/front_en.3.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Tambol Ekstra Bol Sütlü Çikolata"
+  },
+  "8699270023769": {
+    "image": "https://images.openfoodfacts.org/images/products/869/927/002/3769/front_tr.16.400.jpg",
+    "brand": "Kahve Dünyası",
+    "source": "openfoodfacts",
+    "verifiedName": "Tambol Çilekli Milföy Dolgulu Sütlü Çikolata"
+  },
+  "8699878420779": {
+    "image": "https://images.openfoodfacts.org/images/products/869/987/842/0779/front_tr.3.400.jpg",
+    "brand": "Buzdağı",
+    "source": "openfoodfacts",
+    "verifiedName": "Doğal Mineralli Su"
+  },
+  "8700216555258": {
+    "brand": "Pantene",
+    "source": "title_brand"
+  },
+  "8719200751613": {
+    "brand": "Sana",
+    "source": "title_brand"
+  },
+  "8720181219443": {
+    "brand": "Dove",
+    "source": "title_brand"
+  },
+  "8720181219979": {
+    "image": "https://images.openbeautyfacts.org/images/products/872/018/121/9979/front_en.9.400.jpg",
+    "brand": "Dove",
+    "source": "openbeautyfacts",
+    "verifiedName": "Dove Beauty Cream Bar Sensitive Skin Micellar Nemlendirici Krem Bar"
+  },
+  "8721274646214": {
+    "brand": "Magnum",
+    "image": "https://images.openfoodfacts.org/images/products/872/127/464/6214/front_en.4.400.jpg",
+    "verifiedName": "Magnum Ice Cream Sandwich",
+    "source": "openfoodfacts"
+  },
+  "8721274646252": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646269": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646313": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646542": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646641": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646733": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274646801": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274647327": {
+    "brand": "Algida",
+    "source": "title_brand"
+  },
+  "8721274647440": {
+    "brand": "Oreo",
+    "source": "title_brand"
+  },
+  "8999999527563": {
+    "image": "https://images.openproductsfacts.org/images/products/899/999/952/7563/front_en.3.400.jpg",
+    "source": "openproductsfacts"
+  },
+  "9000100776868": {
+    "brand": "Vernel",
+    "source": "title_brand"
+  },
+  "9002490268312": {
+    "brand": "Red Bull",
+    "source": "title_brand"
+  },
+  "9002490268329": {
+    "brand": "Red Bull",
+    "source": "openfoodfacts",
+    "image": "https://images.openfoodfacts.org/images/products/900/249/026/8329/front_tr.3.400.jpg",
+    "verifiedName": "Redbull 473ml"
+  }
+}

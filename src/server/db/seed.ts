@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getDb, runInTransaction } from './connection.ts';
 import {
   DEFAULT_SIDEBAR_ORDER,
@@ -8,6 +10,8 @@ import {
   getCombinedCategoriesForSectors,
   getSectorDefinition,
 } from '../../shared/sectorRegistry.ts';
+import { decodeStockCardBytes, parseStockCardCsv } from '../../shared/stockCardCsvParser.ts';
+import { classifyMarketProduct } from '../../shared/marketCategoryClassifier.ts';
 import { seedLicenseCatalogIntoDb } from '../licensing/licenseService.ts';
 
 export function normalizeTurkishText(input: string): string {
@@ -432,5 +436,182 @@ export function seedInitialDatabase(options: SeedOptions = {}): void {
       `INSERT OR IGNORE INTO automation_settings (key, value_json, updated_at)
        VALUES ('local_security', ?, ?)`
     ).run(JSON.stringify({ requireLoginOnStartup: true }), now);
+
+    // 10. Idempotent auto-import of user-supplied market stock card CSV (1,440 products)
+    // Protects against container/volume resets when data/ is ignored in git.
+    if (isDefaultStore && options.seedStarterCatalog !== false && process.env.TG_SKIP_CSV_SEED !== '1') {
+      const existingStk = (
+        db
+          .prepare(
+            "SELECT COUNT(*) as c FROM products WHERE business_id = ? AND sector_key = 'market' AND id LIKE 'stk-%'"
+          )
+          .get(businessId) as { c: number }
+      ).c;
+
+      if (existingStk === 0) {
+        const appRoot = process.env.TG_POS_APP_ROOT;
+        const candidatePaths = [
+          ...(appRoot
+            ? [
+                path.resolve(appRoot, 'public/assets/aistudio/stok_kart_ed8f9a59.csv'),
+                path.resolve(appRoot, 'dist/assets/aistudio/stok_kart_ed8f9a59.csv'),
+              ]
+            : []),
+          path.resolve(process.cwd(), 'public/assets/aistudio/stok_kart_ed8f9a59.csv'),
+          path.resolve(process.cwd(), 'dist/assets/aistudio/stok_kart_ed8f9a59.csv'),
+        ];
+        const csvPath = candidatePaths.find((p) => fs.existsSync(p));
+        if (csvPath) {
+          try {
+            const rawBytes = fs.readFileSync(csvPath);
+            const { text, encoding } = decodeStockCardBytes(rawBytes);
+            const parsed = parseStockCardCsv(text, 'market', encoding);
+            const insertStkProd = db.prepare(`
+              INSERT OR IGNORE INTO products (
+                id, business_id, sector_key, barcode, plu_code, manufacturer_code, name, normalized_name,
+                brand, category_name, unit, package_count, price, cost_price, vat_rate, stock, min_stock_alert,
+                is_weighable, has_serial_imei, has_lot_tracking, attributes_json, favorite, emoji, image,
+                status, confidence_score, created_at, updated_at
+              ) VALUES (?, ?, 'market', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, NULL, NULL, 'active', 100, ?, ?)
+            `);
+            const insertStkBc = db.prepare(`
+              INSERT OR IGNORE INTO product_barcodes
+              (id, product_id, barcode, barcode_type, is_primary, is_verified, created_at)
+              VALUES (?, ?, ?, 'EAN13', 1, 1, ?)
+            `);
+            const insertStkWh = db.prepare(`
+              INSERT OR IGNORE INTO warehouse_stocks (warehouse_id, product_id, quantity, updated_at)
+              VALUES ('wh-main', ?, ?, ?)
+            `);
+            for (const p of parsed.products) {
+              const catName =
+                p.category && p.category.toUpperCase() !== 'GENEL'
+                  ? p.category
+                  : classifyMarketProduct(p.name, p.brand, p.category);
+              const attrs = {
+                ...(p.attributes || {}),
+                source: 'stock_card_import',
+                priorityLocked: '1',
+              };
+              const res = insertStkProd.run(
+                p.id,
+                businessId,
+                p.barcode,
+                p.pluCode || null,
+                p.manufacturerCode || null,
+                p.name,
+                normalizeTurkishText(p.name),
+                p.brand || null,
+                catName,
+                p.unit,
+                p.price,
+                p.costPrice,
+                p.vatRate,
+                p.stock,
+                p.minStockAlert,
+                p.isWeighable ? 1 : 0,
+                JSON.stringify(attrs),
+                now,
+                now
+              );
+              if (res.changes > 0) {
+                insertStkBc.run(`bc-${p.id}`, p.id, p.barcode, now);
+                insertStkWh.run(p.id, p.stock, now);
+              }
+            }
+          } catch (err) {
+            console.warn('[seed] Stok kart CSV otomatik içe aktarma uyarısı:', err);
+          }
+        }
+      }
+    }
+
+    // 11. Idempotent application of barcode-verified brands & original product photos
+    // (from Open Food Facts / Open Beauty Facts / Open Products Facts ODbL catalogs)
+    if (isDefaultStore && options.seedStarterCatalog !== false) {
+      const appRoot = process.env.TG_POS_APP_ROOT;
+      const enrichCandidates = [
+        ...(appRoot
+          ? [
+              path.resolve(appRoot, 'public/assets/aistudio/product_enrichment.json'),
+              path.resolve(appRoot, 'dist/assets/aistudio/product_enrichment.json'),
+            ]
+          : []),
+        path.resolve(process.cwd(), 'public/assets/aistudio/product_enrichment.json'),
+        path.resolve(process.cwd(), 'dist/assets/aistudio/product_enrichment.json'),
+      ];
+      const enrichPath = enrichCandidates.find((p) => fs.existsSync(p));
+      if (enrichPath) {
+        try {
+          const enrichRaw = fs.readFileSync(enrichPath, 'utf8');
+          const enrichMap = JSON.parse(enrichRaw) as Record<
+            string,
+            { brand?: string; image?: string; source?: string }
+          >;
+          const missingRows = db
+            .prepare(
+              `SELECT id, barcode, brand, image FROM products
+               WHERE business_id = ? AND sector_key = 'market'
+                 AND (image IS NULL OR image = '' OR brand IS NULL OR brand = '')`
+            )
+            .all(businessId) as { id: string; barcode: string | null; brand: string | null; image: string | null }[];
+
+          const updBrand = db.prepare(
+            `UPDATE products SET brand = ?, updated_at = ? WHERE id = ? AND (brand IS NULL OR brand = '')`
+          );
+          const updImage = db.prepare(
+            `UPDATE products SET image = ?, emoji = NULL, updated_at = ? WHERE id = ? AND (image IS NULL OR image = '')`
+          );
+          const updBoth = db.prepare(
+            `UPDATE products SET brand = COALESCE(NULLIF(brand, ''), ?), image = COALESCE(NULLIF(image, ''), ?), emoji = NULL, updated_at = ? WHERE id = ?`
+          );
+          const insEnrichImg = db.prepare(
+            `INSERT OR IGNORE INTO product_images (
+              id, product_id, image_url, local_path, sha256_hash, mime_type,
+              license_type, source_domain, acquired_at, license_verified, match_confidence,
+              verification_status, is_primary, status, created_at
+            ) VALUES (?, ?, ?, NULL, ?, 'image/jpeg', ?, ?, ?, 1, 99, 'approved', 1, 'active', ?)`
+          );
+          const hasLockedImg = db.prepare(
+            `SELECT 1 FROM product_images WHERE product_id = ? AND user_selected_locked = 1 LIMIT 1`
+          );
+
+          for (const row of missingRows) {
+            const bc = String(row.barcode || '').trim();
+            if (!bc) continue;
+            const entry = enrichMap[bc];
+            if (!entry) continue;
+
+            const needBrand = !row.brand && Boolean(entry.brand);
+            const needImage = !row.image && Boolean(entry.image) && !hasLockedImg.get(row.id);
+
+            if (needBrand && needImage && entry.brand && entry.image) {
+              updBoth.run(entry.brand, entry.image, now, row.id);
+            } else if (needBrand && entry.brand) {
+              updBrand.run(entry.brand, now, row.id);
+            } else if (needImage && entry.image) {
+              updImage.run(entry.image, now, row.id);
+            }
+
+            if (needImage && entry.image) {
+              const hash = crypto.createHash('sha256').update(entry.image).digest('hex');
+              const domain = entry.source === 'openbeautyfacts'
+                ? 'world.openbeautyfacts.org'
+                : entry.source === 'openproductsfacts'
+                ? 'world.openproductsfacts.org'
+                : 'world.openfoodfacts.org';
+              const license = entry.source === 'openbeautyfacts'
+                ? 'open_beauty_facts_odbl'
+                : entry.source === 'openproductsfacts'
+                ? 'open_products_facts_odbl'
+                : 'open_food_facts_odbl';
+              insEnrichImg.run(`img-enr-${row.id}`, row.id, entry.image, hash, license, domain, now, now);
+            }
+          }
+        } catch (err) {
+          console.warn('[seed] Ürün marka/fotoğraf zenginleştirme uyarısı:', err);
+        }
+      }
+    }
   });
 }

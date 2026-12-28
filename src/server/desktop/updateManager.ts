@@ -5,6 +5,7 @@ import { createDatabaseBackup, createEncryptedDatabaseBackup } from '../db/backu
 import { getActiveTenantId, getDb, getDbPath } from '../db/connection.ts';
 import { initializeDatabaseSchema } from '../db/schema.ts';
 import { getDataRootDir } from '../security/tenantManager.ts';
+import { safeFetchNoSsrf } from '../scraper/security.ts';
 import { diagnoseSystemCompatibility, evaluatePackageCompatibility } from './systemDiagnostics.ts';
 
 export type UpdateChannel = 'STABLE' | 'BETA' | 'DEVELOPER';
@@ -225,7 +226,7 @@ function isChannelEligible(releaseChannel: UpdateChannel, selectedChannel: Updat
 
 function readPersistedState(): UpdateStateSnapshot {
   const currentVersion = getInstalledAppVersion();
-  const githubRepo = process.env.TG_POS_GITHUB_REPO || 'tg-pos/tg-yazarkasa-pos';
+  const githubRepo = process.env.TG_POS_GITHUB_REPO || 'infometaelektronik-oss/TG-YAZAR-KASA-POS-S-STEMLER-';
   const defaultState: UpdateStateSnapshot = {
     currentVersion,
     previousVersion: null,
@@ -360,29 +361,107 @@ export async function checkForUpdates(options?: {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 7000);
       try {
-        const resp = await fetch(url, {
+        const resp = await safeFetchNoSsrf(url, {
           signal: ctrl.signal,
           headers: { 'User-Agent': `TG-POS-Updater/${state.currentVersion}` },
         });
         clearTimeout(timer);
         if (resp.status === 404) {
-          state.status = 'up_to_date';
-          state.lastCheckedAt = Date.now();
-          state.availableUpdate = null;
-          state.lastError = null;
-          savePersistedState(state);
-          return state;
+          // Silently check latest release metadata without exposing update source to customer UI
+          const apiUrl = `https://api.github.com/repos/${state.githubRepo}/releases/latest`;
+          const apiResp = await safeFetchNoSsrf(apiUrl, {
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': `TG-POS-Updater/${state.currentVersion}`,
+              Accept: 'application/vnd.github+json',
+            },
+          });
+          clearTimeout(timer);
+          if (apiResp.ok) {
+            const rel = (await apiResp.json()) as {
+              tag_name?: string;
+              published_at?: string;
+              body?: string;
+              prerelease?: boolean;
+              draft?: boolean;
+              assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+            };
+            const relVersion = String(rel.tag_name || '').trim().replace(/^v/i, '');
+            const relChannel: UpdateChannel = rel.prerelease ? 'BETA' : 'STABLE';
+            if (
+              relVersion &&
+              !rel.draft &&
+              isChannelEligible(relChannel, state.channel) &&
+              compareSemver(relVersion, state.currentVersion) > 0
+            ) {
+              const notesLines = String(rel.body || '')
+                .split(/\r?\n/)
+                .map((l) => l.replace(/^[-*#>\s]+/, '').trim())
+                .filter(Boolean)
+                .slice(0, 6);
+              const artifacts: SignedReleaseArtifact[] = (rel.assets || [])
+                .filter((a) => a.name && a.browser_download_url)
+                .map((a, idx) => {
+                  const n = String(a.name || '').toLowerCase();
+                  const platform: 'win32' | 'darwin' | 'linux' = n.includes('win') || n.endsWith('.exe')
+                    ? 'win32'
+                    : n.includes('mac') || n.endsWith('.dmg')
+                    ? 'darwin'
+                    : 'linux';
+                  const arch: 'x86' | 'x64' | 'arm64' = n.includes('arm64')
+                    ? 'arm64'
+                    : n.includes('ia32') || n.includes('x86')
+                    ? 'x86'
+                    : 'x64';
+                  return {
+                    id: `rel-asset-${idx}`,
+                    filename: String(a.name),
+                    platform,
+                    arch,
+                    runtime: 'modern_electron',
+                    url: String(a.browser_download_url),
+                    sha256: '',
+                    sizeBytes: Number(a.size || 0),
+                  };
+                });
+              manifest = {
+                version: relVersion,
+                channel: relChannel,
+                publishedAt: rel.published_at || new Date().toISOString(),
+                releaseNotes: {
+                  features: notesLines.length > 0 ? notesLines : [`TG Yazar Kasa POS v ${relVersion} sürümü yayınlandı.`],
+                  fixes: [],
+                  security: [],
+                },
+                artifacts,
+              };
+            } else {
+              state.status = 'up_to_date';
+              state.lastCheckedAt = Date.now();
+              state.availableUpdate = null;
+              state.lastError = null;
+              savePersistedState(state);
+              return state;
+            }
+          } else {
+            state.status = 'up_to_date';
+            state.lastCheckedAt = Date.now();
+            state.availableUpdate = null;
+            state.lastError = null;
+            savePersistedState(state);
+            return state;
+          }
+        } else if (!resp.ok) {
+          throw new Error(`Güncelleme sunucusu yanıt vermedi (HTTP ${resp.status}).`);
+        } else {
+          manifest = (await resp.json()) as SignedReleaseManifest;
         }
-        if (!resp.ok) {
-          throw new Error(`GitHub Release sunucusu HTTP ${resp.status} döndürdü.`);
-        }
-        manifest = (await resp.json()) as SignedReleaseManifest;
       } catch (err: any) {
         clearTimeout(timer);
         throw new Error(
           err?.name === 'AbortError'
             ? 'Güncelleme sunucusuna bağlantı zaman aşımına uğradı (çevrimdışı çalışma devam ediyor).'
-            : err?.message || 'GitHub güncelleme manifestine erişilemedi.'
+            : String(err?.message || 'Güncelleme sunucusuna şu anda erişilemiyor.').replace(/github/gi, 'Güncelleme sunucusu')
         );
       }
     }
@@ -461,7 +540,7 @@ export async function checkForUpdates(options?: {
   } catch (err: any) {
     state.status = 'error';
     state.lastCheckedAt = Date.now();
-    state.lastError = err?.message || 'Güncelleme denetimi başarısız.';
+    state.lastError = String(err?.message || 'Güncelleme denetimi başarısız.').replace(/github/gi, 'Güncelleme sunucusu');
     savePersistedState(state);
     return state;
   }
@@ -511,7 +590,7 @@ export async function prepareStagedUpdate(options?: {
   if (options?.overrideArtifactBytes) {
     payloadBytes = options.overrideArtifactBytes;
   } else {
-    const resp = await fetch(art.url, {
+    const resp = await safeFetchNoSsrf(art.url, {
       headers: { 'User-Agent': `TG-POS-Updater/${state.currentVersion}` },
     });
     if (!resp.ok) {

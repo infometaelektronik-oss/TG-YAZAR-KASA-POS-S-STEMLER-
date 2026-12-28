@@ -239,11 +239,22 @@ test('License & Zero-Bypass PoC Suite: registration, login, brute-force lock, re
     });
     assert.equal(blockedLoginAfterRevoke.status, 403);
 
-    // 11. Brute-force 5 wrong passwords on a separate licensed account locks for 15 minutes (423)
+    // 11. Post-setup /api/license/register cannot silently create extra primary admins (409),
+    // and brute-force 5 wrong passwords on a separate tenant account locks for 15 minutes (423)
     const syn3 = issueSyntheticLicenseForTesting({ plan: 'STANDARD' });
-    const regBrute = await reqJson('POST', '/api/license/register', {
-      username: 'brute_victim',
-      fullName: 'Brute Test',
+    const postSetupReg = await reqJson('POST', '/api/license/register', {
+      username: 'rogue_second_admin',
+      fullName: 'Rogue Attempt',
+      password: 'RoguePassword999!',
+      licenseKey: syn3.rawKey,
+    });
+    assert.equal(postSetupReg.status, 409);
+
+    const regBrute = await reqJson('POST', '/api/tenants/register', {
+      businessName: 'Brute Koruma Mağazası',
+      primarySector: 'market',
+      adminUsername: 'brute_victim',
+      adminFullName: 'Brute Test',
       password: 'CorrectPass999!',
       licenseKey: syn3.rawKey,
     });
@@ -255,6 +266,7 @@ test('License & Zero-Bypass PoC Suite: registration, login, brute-force lock, re
         username: 'brute_victim',
         password: `WrongPass${i}`,
         licenseKey: syn3.rawKey,
+        tenantId: regBrute.data.tenantId,
       });
       lastStatus = r.status;
     }

@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { getActiveTenantId, getDb, runWithTenantContext } from '../db/connection.ts';
 import { redactSensitiveData } from '../security/cryptoEngine.ts';
 import { resolveTenantInfo } from '../security/tenantManager.ts';
-import { getActiveLicenseForUserOrBusiness, LicenseRecord } from '../licensing/licenseService.ts';
+import { getActiveLicenseForUserOrBusiness, type LicenseRecord } from '../licensing/licenseService.ts';
 import type { AuthUser, UserRole } from '../../types/pos';
 
 // Ephemeral strong fallback in memory if SESSION_SECRET env var isn't set (never a hardcoded string literal)

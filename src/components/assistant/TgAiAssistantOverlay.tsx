@@ -24,6 +24,9 @@ import { TgAiAssistant3D } from './TgAiAssistant3D';
 interface TgAiAssistantOverlayProps {
   activeContext: string;
   onNavigate?: (target: string) => void;
+  mode?: 'pos' | 'auth_helper';
+  isFirstRegister?: boolean;
+  avoidSidebar?: boolean;
 }
 
 interface ChatEntry {
@@ -50,10 +53,24 @@ const QUICK_PROMPTS = [
   'Günlük Z raporunu nasıl alırım?',
 ];
 
+const AUTH_HELPER_QUICK_PROMPTS = [
+  'İşletme adı nedir, boş bırakabilir miyim?',
+  'Lisans anahtarımı nereye yazacağım?',
+  'Şifremi unuttum veya hesap kilitlendi',
+  'Android veya Windows sunucuya nasıl bağlanırım?',
+];
+
 export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
   activeContext,
   onNavigate,
+  mode = 'pos',
+  isFirstRegister = false,
+  avoidSidebar = false,
 }) => {
+  const isAuthHelper = mode === 'auth_helper';
+  const anchorPosClass = avoidSidebar
+    ? 'bottom-3 left-3 md:left-[108px]'
+    : 'bottom-3 left-3';
   const [snap, setSnap] = useState<{
     prefs: AssistantPrefs;
     bubble: AssistantBubbleMessage | null;
@@ -64,6 +81,7 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
   }>(() => assistantEventBus.getSnapshot());
 
   const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [hasArrived, setHasArrived] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [sending, setSending] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -85,6 +103,26 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
     setSnap(assistantEventBus.getSnapshot());
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (isAuthHelper) {
+      assistantEventBus.triggerLoginHelperGreeting(isFirstRegister);
+    }
+  }, [isAuthHelper, isFirstRegister]);
+
+  // Ensure she finishes walking forward from the distance, then opens her mouth and greets the customer
+  useEffect(() => {
+    if (snap.prefs.isHidden) {
+      assistantEventBus.notifyEntranceComplete();
+      setHasArrived(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setHasArrived(true);
+      assistantEventBus.notifyEntranceComplete();
+    }, 3100);
+    return () => clearTimeout(timer);
+  }, [snap.prefs.isHidden]);
 
   useEffect(() => {
     if (isPanelOpen) {
@@ -112,6 +150,24 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
       ...prev,
       { id: `u-${Date.now()}`, role: 'user', text: question },
     ]);
+
+    if (isAuthHelper) {
+      const localAnswer = assistantEventBus.answerLoginHelperLocal(question);
+      assistantEventBus.setAnimState('talking', 3500);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-local-${Date.now()}`,
+          role: 'assistant',
+          text: localAnswer.text,
+        },
+      ]);
+      if (snap.prefs.voiceEnabled) {
+        assistantEventBus.speakText(localAnswer.text, false, localAnswer.phraseKey).catch(() => {});
+      }
+      return;
+    }
+
     setSending(true);
     assistantEventBus.setAnimState('talking', 5000);
 
@@ -211,7 +267,7 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
 
   if (snap.prefs.isHidden) {
     return (
-      <div className="fixed bottom-3 right-3 z-40">
+      <div className={`fixed ${anchorPosClass} z-40`}>
         <button
           type="button"
           data-testid="tg-assistant-restore-btn"
@@ -234,14 +290,18 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
       snap.bubble?.category === 'welcome' ||
       snap.bubble?.category === 'wizard');
 
-  const isHeadBubbleOpen = (showBubble && Boolean(snap.bubble)) || isPanelOpen;
+  const isHeadBubbleOpen = hasArrived && ((showBubble && Boolean(snap.bubble)) || isPanelOpen);
 
   return (
-    <div className="fixed bottom-3 right-3 z-40 flex flex-col items-end gap-0 pointer-events-none select-none">
+    <div
+      className={`fixed ${anchorPosClass} ${
+        hasArrived ? 'z-40' : 'z-10'
+      } flex flex-col items-start gap-0 pointer-events-none select-none`}
+    >
       {/* Head-Anchored White Speech Bubble directly above the character's head */}
       {isHeadBubbleOpen && (
         <div
-          className="pointer-events-auto relative w-[304px] sm:w-[332px] max-w-[calc(100vw-24px)] mr-1 mb-2.5 bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-[0_14px_38px_rgba(15,23,42,0.22)] transition-all duration-200"
+          className="tg-ai-bubble-pop pointer-events-auto relative w-[308px] sm:w-[338px] max-w-[calc(100vw-24px)] ml-1 mb-2.5 bg-white text-slate-900 border border-sky-300/80 rounded-2xl shadow-[0_14px_40px_rgba(14,165,233,0.28)] transition-all duration-200"
         >
           {/* Compact White Header inside Speech Bubble */}
           <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between gap-2 rounded-t-2xl bg-slate-50/80">
@@ -395,7 +455,7 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
 
               {/* Quick Prompts */}
               <div className="px-3 py-1.5 border-t border-slate-200/80 flex flex-wrap gap-1 bg-white">
-                {QUICK_PROMPTS.map((q) => (
+                {(isAuthHelper ? AUTH_HELPER_QUICK_PROMPTS : QUICK_PROMPTS).map((q) => (
                   <button
                     key={q}
                     type="button"
@@ -481,7 +541,7 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
             width="22"
             height="12"
             viewBox="0 0 22 12"
-            className="absolute -bottom-[11px] right-[94px] pointer-events-none drop-shadow-[0_4px_4px_rgba(15,23,42,0.08)]"
+            className="absolute -bottom-[11px] left-[118px] pointer-events-none drop-shadow-[0_4px_4px_rgba(15,23,42,0.08)]"
           >
             <path d="M0 0 L22 0 L11 11 Z" fill="#ffffff" />
             <path
@@ -495,11 +555,25 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
         </div>
       )}
 
-      {/* Box-Free Directly Floating User-Provided Corporate Character (Model 2 Solo) */}
-      <div className="pointer-events-auto group relative flex items-end justify-center w-[198px] h-[308px]">
+      {/* Box-Free Directly Floating Larger TG POS Corporate Presenter walking out from behind the window */}
+      <div
+        onAnimationEnd={(e) => {
+          if (
+            e.target === e.currentTarget &&
+            (e.animationName === 'tgAiWalkApproach' || e.animationName === 'tgAiWalkFromSidebar') &&
+            !hasArrived
+          ) {
+            setHasArrived(true);
+            assistantEventBus.notifyEntranceComplete();
+          }
+        }}
+        className={`pointer-events-auto group relative flex items-end justify-center w-[238px] h-[310px] sm:w-[292px] sm:h-[382px] lg:w-[326px] lg:h-[426px] pl-1 overflow-visible ${
+          hasArrived ? '' : avoidSidebar ? 'tg-ai-walk-from-sidebar' : 'tg-ai-walk-approach'
+        }`}
+      >
         {/* Micro floating controls ONLY when head speech bubble is closed */}
         {!isHeadBubbleOpen && (
-          <div className="absolute top-1 right-1 z-30 flex items-center gap-1 opacity-85 group-hover:opacity-100 transition-opacity">
+          <div className="absolute top-1 left-1 z-30 flex items-center gap-1 opacity-85 group-hover:opacity-100 transition-opacity">
             <button
               type="button"
               onClick={(e) => {
@@ -548,6 +622,7 @@ export const TgAiAssistantOverlay: React.FC<TgAiAssistantOverlayProps> = ({
         <TgAiAssistant3D
           animState={snap.animState}
           isSpeaking={snap.isSpeaking}
+          isWalking={!hasArrived}
           characterModel="model2"
           onClick={() => {
             audioService.clickKey();

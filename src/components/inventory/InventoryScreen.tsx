@@ -1,9 +1,20 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/browser';
+import writeXlsxFile from 'write-excel-file/browser';
 import { BusinessProfileState, Product, UnitType } from '../../types/pos';
 import { storageService } from '../../services/storageService';
 import { audioService } from '../../services/audioService';
-import { apiFetch, apiJson, getAuthToken } from '../../services/apiClient';
+import {
+  apiFetch,
+  apiJson,
+  applyScrapedPriceApi,
+  getAuthToken,
+  getInventorySyncStatusApi,
+  lookupProductByBarcodeApi,
+  triggerAutonomousScanApi,
+  type BarcodeLookupResponse,
+  type InventorySyncStatus,
+} from '../../services/apiClient';
 import { assistantEventBus } from '../../services/assistantEventBus';
 import { BarcodeLabelDesigner } from './BarcodeLabelDesigner';
 import { PosHeaderBar } from '../layout/PosHeaderBar';
@@ -23,6 +34,11 @@ import {
 import { resolveProductImageUrl } from '../../shared/sectorProductAssets';
 import { getSectorTheme } from '../../shared/sectorThemes';
 import { getSectorUxProfile } from '../../shared/sectorUxProfiles';
+import { decodeStockCardBytes } from '../../shared/stockCardCsvParser';
+import {
+  foldTurkishSearchText,
+  matchBarcodeCandidates,
+} from '../../shared/marketCategoryClassifier';
 import {
   Boxes,
   Plus,
@@ -48,13 +64,41 @@ import {
   Star,
   Camera,
   ScanBarcode,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpDown,
 } from 'lucide-react';
+
+type InventoryFilterMode =
+  | 'all'
+  | 'stock_card'
+  | 'scraped'
+  | 'price_list'
+  | 'zero_price'
+  | 'negative_stock'
+  | 'outlier_price'
+  | 'critical'
+  | 'expiring';
+
+type InventorySortMode =
+  | 'priority'
+  | 'name_asc'
+  | 'price_asc'
+  | 'price_desc'
+  | 'stock_asc'
+  | 'stock_desc'
+  | 'price_diff'
+  | 'updated_desc';
 
 interface InventoryScreenProps {
   mode?: 'list' | 'add';
   onSwitchMode?: (mode: 'list' | 'add') => void;
   products?: Product[];
   onProductsChange?: (next: Product[]) => void;
+  onRefreshProducts?: () => Promise<void> | void;
   businessProfile?: BusinessProfileState;
   embedded?: boolean;
   externalProductToEdit?: Product | null;
@@ -103,6 +147,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   onSwitchMode,
   products: externalProducts,
   onProductsChange,
+  onRefreshProducts,
   businessProfile,
   embedded = false,
   externalProductToEdit,
@@ -200,7 +245,18 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Tümü');
-  const [filterMode, setFilterMode] = useState<'all' | 'critical' | 'expiring'>('all');
+  const [filterMode, setFilterMode] = useState<InventoryFilterMode>('all');
+  const [sortMode, setSortMode] = useState<InventorySortMode>('priority');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
+  const [syncStatus, setSyncStatus] = useState<InventorySyncStatus | null>(null);
+  const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false);
+  const [isScanningAutonomous, setIsScanningAutonomous] = useState<boolean>(false);
+  const [applyingPriceId, setApplyingPriceId] = useState<string | null>(null);
+  const lastSeenUpdateRef = useRef<number>(0);
+  const lastSeenScanRef = useRef<number>(0);
+  const prevRunningJobsRef = useRef<number>(0);
 
   // Dedicated Add Form State
   const [newProductForm, setNewProductForm] = useState<Partial<Product>>(() =>
@@ -231,6 +287,9 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
   const [isAddCameraBarcodeOpen, setIsAddCameraBarcodeOpen] = useState(false);
   const [cameraPhotoTarget, setCameraPhotoTarget] = useState<'add' | 'edit' | null>(null);
+  const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
+  const [barcodeLookupResult, setBarcodeLookupResult] = useState<BarcodeLookupResponse | null>(null);
+  const barcodeLookupReqIdRef = useRef(0);
 
   // Non-blocking toast
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
@@ -239,6 +298,77 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     setTimeout(() => {
       setToastMsg((prev) => (prev?.text === text ? null : prev));
     }, 2600);
+  };
+
+  const runBarcodeProductLookup = async (rawCode: string, forceFill = true) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    if (!getAuthToken()) {
+      setBarcodeLookupResult({
+        found: false,
+        barcode: code,
+        validFormat: false,
+        format: 'UNKNOWN',
+        source: 'not_found',
+        sourceLabel: 'Oturum Gerekli',
+        message: 'Ürün bilgisi sorgulamak için lütfen oturum açın.',
+      });
+      return;
+    }
+
+    const reqId = ++barcodeLookupReqIdRef.current;
+    setIsLookingUpBarcode(true);
+    try {
+      const info = await lookupProductByBarcodeApi(code, true);
+      if (barcodeLookupReqIdRef.current !== reqId) return;
+      setBarcodeLookupResult(info);
+
+      if (info.found) {
+        setNewProductForm((prev) => {
+          const matchedCat = info.category
+            ? (() => {
+                const foldedInfoCat = foldTurkishSearchText(info.category);
+                return sectorCategories.find((c) => {
+                  const fc = foldTurkishSearchText(c);
+                  return fc === foldedInfoCat || foldedInfoCat.includes(fc) || fc.includes(foldedInfoCat);
+                });
+              })()
+            : undefined;
+          return {
+            ...prev,
+            barcode: info.barcode || code,
+            name: forceFill || !prev.name ? info.name || prev.name : prev.name,
+            brand: forceFill || !prev.brand ? info.brand || prev.brand : prev.brand,
+            model: forceFill || !prev.model ? info.model || prev.model : prev.model,
+            category: matchedCat || prev.category,
+            price: info.price && info.price > 0 && (!prev.price || prev.price === 0) ? info.price : prev.price,
+            image: info.imageUrl || prev.image,
+          };
+        });
+        audioService.beepBarcode();
+        showToast(
+          `Ürün bulundu (${info.sourceLabel}): ${info.name || info.brand || code}`,
+          'ok'
+        );
+      } else {
+        showToast(info.message || 'Barkod için ürün bilgisi bulunamadı', 'err');
+      }
+    } catch {
+      if (barcodeLookupReqIdRef.current !== reqId) return;
+      setBarcodeLookupResult({
+        found: false,
+        barcode: code,
+        validFormat: false,
+        format: 'UNKNOWN',
+        source: 'not_found',
+        sourceLabel: 'Sorgu Hatası',
+        message: 'Barkod servisine ulaşılamadı. Ürün bilgilerini manuel girebilirsiniz.',
+      });
+    } finally {
+      if (barcodeLookupReqIdRef.current === reqId) {
+        setIsLookingUpBarcode(false);
+      }
+    }
   };
 
   useEffect(() => {
@@ -255,17 +385,22 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   useEffect(() => {
     if (mode === 'add' && prefilledBarcode && prefilledBarcode.trim()) {
-      setNewProductForm((prev) => ({ ...prev, barcode: prefilledBarcode.trim() }));
+      const code = prefilledBarcode.trim();
+      setNewProductForm((prev) => ({ ...prev, barcode: code }));
+      runBarcodeProductLookup(code, true).catch(() => {});
+      onPrefilledBarcodeHandled?.();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, prefilledBarcode]);
 
-  // Listen for physical barcode scanner in Add Product mode -> fill real scanned barcode directly
+  // Listen for physical barcode scanner in Add Product mode -> fill real scanned barcode and fetch product info
   useEffect(() => {
     if (mode !== 'add' || isEditModalOpen) return;
     const handleScanned = (code: string, symbology: string) => {
       setNewProductForm((prev) => ({ ...prev, barcode: code }));
       audioService.beepBarcode();
-      showToast(`Okunan barkod yazıldı: ${code} (${symbology})`, 'ok');
+      showToast(`Okunan barkod yazıldı: ${code} (${symbology}) — ürün bilgisi aranıyor...`, 'ok');
+      runBarcodeProductLookup(code, true).catch(() => {});
     };
     const detachHid = attachUniversalHidScannerListener({
       allowInsideInputs: true,
@@ -329,33 +464,263 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     };
   }, [isEditModalOpen, editingProduct?.id, editingProduct?.hasSerialImei]);
 
+  const refreshFromServer = async (manual = false) => {
+    if (!getAuthToken()) return;
+    if (manual) setIsSyncingNow(true);
+    try {
+      const [status] = await Promise.all([
+        getInventorySyncStatusApi(),
+        onRefreshProducts ? Promise.resolve(onRefreshProducts()) : Promise.resolve(),
+      ]);
+      setSyncStatus(status);
+      lastSeenUpdateRef.current = status.lastProductUpdatedAt;
+      lastSeenScanRef.current = status.lastScanAt;
+      prevRunningJobsRef.current = status.runningJobs;
+      if (manual) showToast('Stok listesi ve otonom fiyatlar güncellendi.', 'ok');
+    } catch (err: any) {
+      if (manual) showToast(err?.message || 'Eşitleme başarısız oldu.', 'err');
+    } finally {
+      if (manual) setIsSyncingNow(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!getAuthToken() || mode !== 'list') return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const status = await getInventorySyncStatusApi();
+        if (!active) return;
+        const hadJobs = prevRunningJobsRef.current > 0;
+        const changed =
+          (lastSeenUpdateRef.current > 0 && status.lastProductUpdatedAt > lastSeenUpdateRef.current) ||
+          (lastSeenScanRef.current > 0 && status.lastScanAt > lastSeenScanRef.current) ||
+          (hadJobs && status.runningJobs === 0);
+        setSyncStatus(status);
+        prevRunningJobsRef.current = status.runningJobs;
+        if (changed) {
+          lastSeenUpdateRef.current = status.lastProductUpdatedAt;
+          lastSeenScanRef.current = status.lastScanAt;
+          if (onRefreshProducts) {
+            await onRefreshProducts();
+          }
+          showToast(
+            hadJobs && status.runningJobs === 0
+              ? 'Otonom tarama tamamlandı — fiyat listesi otomatik güncellendi.'
+              : 'Stok listesi değişiklikleri otomatik eşitlendi.',
+            'ok'
+          );
+        } else {
+          lastSeenUpdateRef.current = Math.max(lastSeenUpdateRef.current, status.lastProductUpdatedAt);
+          lastSeenScanRef.current = Math.max(lastSeenScanRef.current, status.lastScanAt);
+        }
+      } catch {
+        // silent poll failure
+      }
+    };
+    void poll();
+    if (!autoSyncEnabled) {
+      return () => {
+        active = false;
+      };
+    }
+    const timer = window.setInterval(poll, 12000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [autoSyncEnabled, mode]);
+
+  const handleRunAutonomousScan = async () => {
+    if (!getAuthToken()) {
+      showToast('Otonom fiyat taraması için oturum açmalısınız.', 'err');
+      return;
+    }
+    setIsScanningAutonomous(true);
+    try {
+      await triggerAutonomousScanApi({ triggerType: 'price_sync', waitForCompletion: false });
+      prevRunningJobsRef.current = Math.max(prevRunningJobsRef.current, 1);
+      showToast('Otonom tarama başlatıldı. Kendi stok listendeki fiyatlar korunur, yeni ürünler ve piyasa fiyatları otomatik eklenir.', 'ok');
+      const status = await getInventorySyncStatusApi().catch(() => null);
+      if (status) setSyncStatus(status);
+    } catch (err: any) {
+      showToast(err?.message || 'Otonom tarama başlatılamadı.', 'err');
+    } finally {
+      setIsScanningAutonomous(false);
+    }
+  };
+
+  const handleApplyScrapedPrice = async (p: Product) => {
+    if (!p.scrapedPrice || p.scrapedPrice <= 0) return;
+    setApplyingPriceId(p.id);
+    try {
+      const res = await applyScrapedPriceApi({
+        productId: p.id,
+        newPrice: p.scrapedPrice,
+        newCostPrice: p.scrapedCostPrice && p.scrapedCostPrice > 0 ? p.scrapedCostPrice : undefined,
+        sourceName: p.scrapedSourceName || 'Otonom Piyasa Fiyatı',
+      });
+      const updatedList = rawProducts.map((item) =>
+        item.id === p.id
+          ? {
+              ...item,
+              price: res.newPrice,
+              costPrice: res.costPrice,
+              updatedAt: res.updatedAt,
+            }
+          : item
+      );
+      setProducts(updatedList);
+      storageService.saveProducts(updatedList);
+      showToast(`${p.name}: ${formatTR(res.newPrice)} TL olarak güncellendi.`, 'ok');
+    } catch (err: any) {
+      showToast(err?.message || 'Fiyat uygulanamadı.', 'err');
+    } finally {
+      setApplyingPriceId(null);
+    }
+  };
+
+  const getProductSourceKind = (p: Product): 'stock_card' | 'scraped' | 'manual' => {
+    if (p.productSource) return p.productSource;
+    if (p.id.startsWith('stk-')) return 'stock_card';
+    if (p.id.startsWith('p-scr-')) return 'scraped';
+    return 'manual';
+  };
+
+  const getPriorityRank = (p: Product): number => {
+    if (typeof p.priorityRank === 'number') return p.priorityRank;
+    const kind = getProductSourceKind(p);
+    if (kind === 'stock_card') return 1;
+    if (kind === 'manual') return 2;
+    return 3;
+  };
+
   const now = new Date();
   const next7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-  const filteredProducts = sectorScopedProducts.filter((p) => {
-    const matchesCategory = selectedCategory === 'Tümü' || p.category === selectedCategory;
-    const query = searchQuery.trim().toLowerCase();
-    const matchesQuery =
-      !query ||
-      p.name.toLowerCase().includes(query) ||
-      p.barcode.includes(query) ||
-      (p.brand && p.brand.toLowerCase().includes(query)) ||
-      (p.manufacturerCode && p.manufacturerCode.toLowerCase().includes(query)) ||
-      (p.pluCode ? p.pluCode.includes(query) : false);
+  const summaryCounts = useMemo(() => {
+    let stockCard = 0;
+    let scraped = 0;
+    let priceList = 0;
+    let zeroPrice = 0;
+    let negativeStock = 0;
+    let outlierPrice = 0;
+    let critical = 0;
+    let expiring = 0;
 
-    const isCritical = p.stock <= p.minStockAlert;
-    const isExpiring = p.expiryDate ? new Date(p.expiryDate) <= next7Days : false;
+    for (const p of sectorScopedProducts) {
+      const kind = getProductSourceKind(p);
+      if (kind === 'stock_card') stockCard++;
+      else if (kind === 'scraped') scraped++;
+      if (p.scrapedPrice && p.scrapedPrice > 0) priceList++;
+      if (p.price <= 0) zeroPrice++;
+      if (p.stock < 0) negativeStock++;
+      if (p.price > 5000) outlierPrice++;
+      if (p.stock <= p.minStockAlert) critical++;
+      if (p.expiryDate && new Date(p.expiryDate) <= next7Days) expiring++;
+    }
+    return { stockCard, scraped, priceList, zeroPrice, negativeStock, outlierPrice, critical, expiring };
+  }, [sectorScopedProducts]);
 
-    if (filterMode === 'critical' && !isCritical) return false;
-    if (filterMode === 'expiring' && !isExpiring) return false;
+  const filteredProducts = useMemo(() => {
+    const rawQuery = searchQuery.trim();
+    const foldedQuery = foldTurkishSearchText(rawQuery);
 
-    return matchesCategory && matchesQuery;
-  });
+    const list = sectorScopedProducts.filter((p) => {
+      const matchesCategory = selectedCategory === 'Tümü' || p.category === selectedCategory;
+      if (!matchesCategory) return false;
 
-  const criticalCount = sectorScopedProducts.filter((p) => p.stock <= p.minStockAlert).length;
-  const expiringCount = sectorScopedProducts.filter(
-    (p) => p.expiryDate && new Date(p.expiryDate) <= next7Days
-  ).length;
+      if (rawQuery) {
+        const matchesQuery =
+          foldTurkishSearchText(p.name).includes(foldedQuery) ||
+          p.barcode.includes(rawQuery) ||
+          matchBarcodeCandidates(rawQuery, p.barcode, p.pluCode, p.manufacturerCode, p.unitConversions) ||
+          (p.brand ? foldTurkishSearchText(p.brand).includes(foldedQuery) : false) ||
+          (p.category ? foldTurkishSearchText(p.category).includes(foldedQuery) : false) ||
+          (p.manufacturerCode ? foldTurkishSearchText(p.manufacturerCode).includes(foldedQuery) : false) ||
+          (p.pluCode ? p.pluCode.includes(rawQuery) : false);
+        if (!matchesQuery) return false;
+      }
+
+      const kind = getProductSourceKind(p);
+      switch (filterMode) {
+        case 'stock_card':
+          return kind === 'stock_card';
+        case 'scraped':
+          return kind === 'scraped';
+        case 'price_list':
+          return Boolean(p.scrapedPrice && p.scrapedPrice > 0);
+        case 'zero_price':
+          return p.price <= 0;
+        case 'negative_stock':
+          return p.stock < 0;
+        case 'outlier_price':
+          return p.price > 5000;
+        case 'critical':
+          return p.stock <= p.minStockAlert;
+        case 'expiring':
+          return p.expiryDate ? new Date(p.expiryDate) <= next7Days : false;
+        default:
+          return true;
+      }
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      switch (sortMode) {
+        case 'name_asc':
+          return a.name.localeCompare(b.name, 'tr-TR');
+        case 'price_asc':
+          return a.price - b.price;
+        case 'price_desc':
+          return b.price - a.price;
+        case 'stock_asc':
+          return a.stock - b.stock;
+        case 'stock_desc':
+          return b.stock - a.stock;
+        case 'price_diff': {
+          const diffA = a.scrapedPrice && a.scrapedPrice > 0 ? Math.abs(a.price - a.scrapedPrice) : -1;
+          const diffB = b.scrapedPrice && b.scrapedPrice > 0 ? Math.abs(b.price - b.scrapedPrice) : -1;
+          return diffB - diffA;
+        }
+        case 'updated_desc':
+          return Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+        case 'priority':
+        default: {
+          const prA = getPriorityRank(a);
+          const prB = getPriorityRank(b);
+          if (prA !== prB) return prA - prB;
+          return a.name.localeCompare(b.name, 'tr-TR');
+        }
+      }
+    });
+    return sorted;
+  }, [sectorScopedProducts, selectedCategory, searchQuery, filterMode, sortMode]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategory, searchQuery, filterMode, sortMode, pageSize, primarySectorKey]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredProducts, safePage, pageSize]
+  );
+
+  const formatLastSyncTime = (ts?: number | null) => {
+    if (!ts || ts <= 0) return 'Henüz yok';
+    try {
+      return new Date(ts).toLocaleString('tr-TR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '—';
+    }
+  };
 
   const buildFullProduct = (draft: Partial<Product>): Product => ({
     id: draft.id || `p-${Date.now()}`,
@@ -567,98 +932,216 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     showToast('Stok listesi CSV olarak indirildi', 'ok');
   };
 
-  const handleExportXLSX = () => {
-    const rows = sectorScopedProducts.map((p) => ({
-      id: p.id,
-      barcode: p.barcode,
-      pluCode: p.pluCode || '',
-      name: p.name,
-      brand: p.brand || '',
-      category: p.category,
-      unit: p.unit,
-      price: p.price,
-      costPrice: p.costPrice,
-      vatRate: p.vatRate,
-      stock: p.stock,
-      minStockAlert: p.minStockAlert,
-      expiryDate: p.expiryDate || '',
-      isWeighable: p.isWeighable ? 1 : 0,
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Urunler');
-    XLSX.writeFile(wb, `tg_pos_stok_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    showToast('Stok listesi Excel (.xlsx) olarak indirildi', 'ok');
+  const handleExportXLSX = async () => {
+    try {
+      const filename = `tg_pos_stok_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      await writeXlsxFile(sectorScopedProducts, {
+        sheet: 'Urunler',
+        columns: [
+          { header: 'id', type: String, value: (p) => String(p.id || '') },
+          { header: 'barcode', type: String, value: (p) => String(p.barcode || '') },
+          { header: 'pluCode', type: String, value: (p) => String(p.pluCode || '') },
+          { header: 'name', type: String, value: (p) => String(p.name || '') },
+          { header: 'brand', type: String, value: (p) => String(p.brand || '') },
+          { header: 'category', type: String, value: (p) => String(p.category || '') },
+          { header: 'unit', type: String, value: (p) => String(p.unit || 'piece') },
+          { header: 'price', type: Number, value: (p) => Number(p.price || 0) },
+          { header: 'costPrice', type: Number, value: (p) => Number(p.costPrice || 0) },
+          { header: 'vatRate', type: Number, value: (p) => Number(p.vatRate || 10) },
+          { header: 'stock', type: Number, value: (p) => Number(p.stock || 0) },
+          { header: 'minStockAlert', type: Number, value: (p) => Number(p.minStockAlert || 0) },
+          { header: 'expiryDate', type: String, value: (p) => String(p.expiryDate || '') },
+          { header: 'isWeighable', type: Number, value: (p) => (p.isWeighable ? 1 : 0) },
+        ],
+      }).toFile(filename);
+      showToast('Stok listesi Excel (.xlsx) olarak indirildi', 'ok');
+    } catch (err: any) {
+      showToast(err?.message || 'Excel dışa aktarma hatası', 'err');
+    }
+  };
+
+  const bulkSyncProductsToServer = async (items: Product[]): Promise<{ ok: number; failed: boolean }> => {
+    if (!getAuthToken() || items.length === 0) return { ok: 0, failed: false };
+    let ok = 0;
+    let failed = false;
+    const chunkSize = 500;
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize).map((p) => ({
+        ...p,
+        sectorKey: p.sectorKey || primarySectorKey,
+      }));
+      try {
+        const resp = await apiJson<{ ok: boolean; totalProcessed?: number }>(
+          '/api/products/bulk-upsert',
+          {
+            method: 'POST',
+            body: JSON.stringify({ products: chunk }),
+          }
+        );
+        ok += resp.totalProcessed ?? chunk.length;
+      } catch {
+        failed = true;
+      }
+    }
+    return { ok, failed };
+  };
+
+  const runDecodedStockCardImport = async (
+    text: string,
+    encoding: 'utf-8' | 'windows-1254',
+    sourceLabel: string
+  ) => {
+    const res = storageService.importProductsFromCSV(text, primarySectorKey, encoding);
+    if (!res.success || !res.importedProducts) {
+      setCsvStatus(`Hata: ${res.error}`);
+      return;
+    }
+    const normalized = res.importedProducts.map((raw) =>
+      buildFullProduct({
+        ...raw,
+        sectorKey: raw.sectorKey || primarySectorKey,
+      })
+    );
+    const serverRes = await bulkSyncProductsToServer(normalized);
+    setProducts(storageService.getProducts(primarySectorKey));
+
+    const parts: string[] = [
+      `Başarılı! ${sourceLabel} dosyasından ${res.count} ürün içe aktarıldı`,
+    ];
+    if (res.stats) {
+      parts.push(`Kodlama: ${res.stats.encoding.toUpperCase()}`);
+      if (res.stats.format === 'legacy_stock_card') {
+        parts.push('49 sütun stok kartı şeması');
+      }
+      if (res.stats.zeroPriceCount > 0) {
+        parts.push(`0 TL fiyatlı: ${res.stats.zeroPriceCount}`);
+      }
+      if (res.stats.negativeStockCount > 0) {
+        parts.push(`Negatif stok: ${res.stats.negativeStockCount}`);
+      }
+    }
+    if (serverRes.ok > 0) {
+      parts.push(`Sunucu veritabanına yazıldı: ${serverRes.ok}`);
+    } else if (serverRes.failed) {
+      parts.push('Sunucu senkronizasyonu kısmen başarısız (yerelde kaydedildi)');
+    }
+    setCsvStatus(parts.join(' • '));
+    showToast(`${res.count} stok kartı ürünü içe aktarıldı`, 'ok');
+  };
+
+  const handleLoadAttachedStockCardCsv = async () => {
+    try {
+      setCsvStatus('Ekli stok_kart_ed8f9a59.csv okunuyor ve dönüştürülüyor...');
+      const resp = await fetch('/assets/aistudio/stok_kart_ed8f9a59.csv');
+      if (!resp.ok) throw new Error('Ekli stok kartı dosyası bulunamadı.');
+      const buf = await resp.arrayBuffer();
+      const { text, encoding } = decodeStockCardBytes(buf);
+      await runDecodedStockCardImport(text, encoding, 'stok_kart_ed8f9a59.csv');
+    } catch (err: any) {
+      setCsvStatus(`Hata: ${err?.message || 'Ekli stok kartı yüklenemedi.'}`);
+    }
   };
 
   const handleImportSpreadsheetFile = async (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setCsvStatus('Hata: Dosya boyutu 10 MB sınırını aşıyor.');
+      return;
+    }
+    const lowerName = file.name.toLowerCase();
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const firstSheet = wb.SheetNames[0];
-      if (!firstSheet) {
-        setCsvStatus('Hata: Excel dosyasında sayfa bulunamadı.');
+      if (
+        lowerName.endsWith('.csv') ||
+        lowerName.endsWith('.tsv') ||
+        lowerName.endsWith('.txt') ||
+        file.type === 'text/csv' ||
+        file.type === 'text/tab-separated-values'
+      ) {
+        const buf = await file.arrayBuffer();
+        const { text, encoding } = decodeStockCardBytes(buf);
+        await runDecodedStockCardImport(text, encoding, file.name);
         return;
       }
-      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[firstSheet]);
-      if (!rows.length) {
+
+      if (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx')) {
+        setCsvStatus('Hata: Güvenlik nedeniyle eski ikili .xls biçimi yerine .xlsx veya .csv yükleyin.');
+        return;
+      }
+
+      const rawRows = await readSheet(file);
+      if (rawRows.length < 2) {
         setCsvStatus('Hata: Dosyada içe aktarılacak ürün satırı yok.');
         return;
       }
+
+      const headerMap = new Map<string, number>();
+      rawRows[0].forEach((cell, idx) => {
+        const key = String(cell ?? '').trim();
+        if (key && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+          headerMap.set(key, idx);
+        }
+      });
+
+      const getCell = (row: readonly unknown[], keys: string[]): unknown => {
+        for (const k of keys) {
+          const idx = headerMap.get(k);
+          if (idx !== undefined) return row[idx];
+        }
+        return undefined;
+      };
+
       let imported = 0;
       let latestList = sectorScopedProducts;
-      for (const r of rows) {
-        const name = String(r.name || r['Ürün Adı'] || r.ad || '').trim();
-        const price = Number(r.price ?? r['Satış Fiyatı'] ?? r.fiyat ?? 0);
-        if (!name || price <= 0) continue;
+      const limitRows = rawRows.slice(1, 5001);
+      for (const row of limitRows) {
+        const rawName = getCell(row, ['name', 'Ürün Adı', 'ad']);
+        const rawPrice = getCell(row, ['price', 'Satış Fiyatı', 'fiyat']);
+        const name = String(rawName ?? '').trim();
+        const price = Number(rawPrice ?? 0);
+        if (!name || !Number.isFinite(price) || price <= 0) continue;
+
+        const rawId = getCell(row, ['id']);
+        const rawBarcode = getCell(row, ['barcode', 'Barkod']);
+        const rawPlu = getCell(row, ['pluCode', 'PLU']);
+        const rawBrand = getCell(row, ['brand', 'Marka']);
+        const rawCat = getCell(row, ['category', 'Kategori']);
+        const rawUnit = getCell(row, ['unit', 'Birim']);
+        const rawCost = getCell(row, ['costPrice', 'Maliyet']);
+        const rawVat = getCell(row, ['vatRate', 'KDV']);
+        const rawStock = getCell(row, ['stock', 'Stok']);
+        const rawMinStock = getCell(row, ['minStockAlert', 'Kritik Stok']);
+        const rawExpiry = getCell(row, ['expiryDate', 'SKT']);
+        const rawWeigh = getCell(row, ['isWeighable', 'Tartılır']);
+
         const p = buildFullProduct({
-          id: r.id ? String(r.id) : `p-xl-${Date.now()}-${imported}`,
-          barcode: r.barcode ? String(r.barcode) : undefined,
-          pluCode: r.pluCode ? String(r.pluCode) : undefined,
+          id: rawId ? String(rawId) : `p-xl-${Date.now()}-${imported}`,
+          barcode: rawBarcode ? String(rawBarcode) : undefined,
+          pluCode: rawPlu ? String(rawPlu) : undefined,
           name,
-          brand: r.brand ? String(r.brand) : undefined,
-          category: String(r.category || r.Kategori || 'KARMA'),
-          unit: (r.unit as UnitType) || 'piece',
+          brand: rawBrand ? String(rawBrand) : undefined,
+          category: String(rawCat ?? 'KARMA'),
+          unit: (String(rawUnit ?? 'piece') as UnitType) || 'piece',
           price,
-          costPrice: Number(r.costPrice ?? price * 0.7),
-          vatRate: (Number(r.vatRate ?? 10) as 1 | 10 | 20) || 10,
-          stock: Number(r.stock ?? r.Stok ?? 10),
-          minStockAlert: Number(r.minStockAlert ?? 5),
-          expiryDate: r.expiryDate ? String(r.expiryDate) : undefined,
-          isWeighable: Boolean(r.isWeighable),
+          costPrice: Number(rawCost ?? price * 0.7),
+          vatRate: (Number(rawVat ?? 10) as 1 | 10 | 20) || 10,
+          stock: Number(rawStock ?? 10),
+          minStockAlert: Number(rawMinStock ?? 5),
+          expiryDate: rawExpiry ? String(rawExpiry) : undefined,
+          isWeighable: Boolean(rawWeigh && rawWeigh !== '0' && rawWeigh !== 0),
         });
         latestList = storageService.addProduct(p);
         syncProductUpsertToServer(p);
         imported++;
       }
       setProducts(latestList);
-      setCsvStatus(`Başarılı! Excel/CSV dosyasından ${imported} ürün içe aktarıldı.`);
+      setCsvStatus(`Başarılı! Excel (.xlsx) dosyasından ${imported} ürün içe aktarıldı.`);
     } catch (err: any) {
       setCsvStatus(`Hata: ${err?.message || 'Excel dosyası okunamadı.'}`);
     }
   };
 
-  const handleImportCSV = () => {
-    const res = storageService.importProductsFromCSV(csvContent, primarySectorKey);
-    if (res.success && res.importedProducts) {
-      for (const raw of res.importedProducts) {
-        const full = buildFullProduct({
-          ...raw,
-          sectorKey: raw.sectorKey || primarySectorKey,
-        });
-        syncProductUpsertToServer(full);
-      }
-      setProducts(storageService.getProducts(primarySectorKey));
-      setCsvStatus(`Başarılı! ${res.count} ürün içe aktarıldı.`);
-      setTimeout(() => {
-        setIsCsvModalOpen(false);
-        setCsvStatus(null);
-        setCsvContent('');
-      }, 1400);
-    } else {
-      setCsvStatus(`Hata: ${res.error}`);
-    }
+  const handleImportCSV = async () => {
+    await runDecodedStockCardImport(csvContent, 'utf-8', 'Metin');
   };
 
   const renderUnitOptions = (currentUnit?: string) => {
@@ -1031,6 +1514,16 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                       </button>
                       <button
                         type="button"
+                        disabled={isLookingUpBarcode || !newProductForm.barcode?.trim()}
+                        onClick={() => runBarcodeProductLookup(newProductForm.barcode || '', true)}
+                        title="Barkoddan Ürün Adı, Marka ve Türü Sorgula"
+                        className="px-2 py-1.5 rounded-sm bg-blue-700 hover:bg-blue-800 border border-blue-900 font-bold text-[10px] text-white flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        <span>{isLookingUpBarcode ? 'ARANIYOR' : 'SORGULA'}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() =>
                           setNewProductForm({
                             ...newProductForm,
@@ -1042,6 +1535,35 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                         EAN ÜRET
                       </button>
                     </div>
+                    {barcodeLookupResult && (
+                      <div
+                        className={`mt-1 px-2 py-1.5 rounded-sm border text-[10px] leading-snug ${
+                          barcodeLookupResult.found
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                            : 'bg-amber-50 border-amber-400 text-amber-950'
+                        }`}
+                      >
+                        {barcodeLookupResult.found ? (
+                          <div className="space-y-0.5">
+                            <div className="font-black">
+                              {barcodeLookupResult.sourceLabel}: {barcodeLookupResult.name || '-'}
+                            </div>
+                            <div className="text-[10px]">
+                              Marka: <strong>{barcodeLookupResult.brand || 'Belirtilmemiş'}</strong>
+                              {' • '}Tür/Kategori: <strong>{barcodeLookupResult.category || 'Belirtilmemiş'}</strong>
+                              {barcodeLookupResult.quantityLabel ? (
+                                <> • Miktar: <strong>{barcodeLookupResult.quantityLabel}</strong></>
+                              ) : null}
+                            </div>
+                            {barcodeLookupResult.description && (
+                              <div className="text-slate-700">{barcodeLookupResult.description}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="font-semibold">{barcodeLookupResult.message}</div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1306,139 +1828,200 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         </div>
       ) : (
         /* =================================================================== */
-        /* "ÜRÜN LİSTESİ" SCREEN (Compact for left POS panel)                  */
+        /* "ÜRÜN LİSTESİ & OTONOM FİYAT LİSTESİ" (Full-Width Workspace)        */
         /* =================================================================== */
-        <div className="flex-1 overflow-y-auto p-1.5 sm:p-2 space-y-2">
-          {/* Active Sector Inventory Spotlight */}
-          <div
-            data-testid="inventory-sector-spotlight-list"
-            style={{ backgroundColor: sectorTheme.cardBg, borderColor: sectorTheme.cardBorder }}
-            className="border rounded-sm px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-xs"
-          >
-            <div className="min-w-0">
-              <div className="text-[11px] font-extrabold text-slate-900 truncate">
-                {sectorUx.inventorySpotlightTitle}
+        <div className="flex-1 overflow-y-auto p-2 sm:p-3 space-y-2.5">
+          {/* Header: Active Sector + Priority Protection + Auto-Sync & Autonomous Price Controls */}
+          <div className="bg-white border border-slate-300 rounded-md p-2.5 sm:p-3 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-black text-slate-900">
+                  Stok Listesi &amp; Otonom Fiyat Karşılaştırma
+                </span>
+                <span
+                  style={{ backgroundColor: sectorTheme.priceBadgeBg, color: sectorTheme.priceBadgeText }}
+                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-sm whitespace-nowrap"
+                >
+                  {activeSector.name}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-sm bg-emerald-50 text-emerald-800 border border-emerald-300 whitespace-nowrap">
+                  <ShieldCheck className="w-3 h-3" />
+                  Öncelik: Kendi Stok Listem (Koruma Aktif)
+                </span>
               </div>
-              <div className="text-[10px] text-slate-600 truncate">
-                {sectorUx.inventorySpotlightHint}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-600">
+                <span>
+                  Son Otonom Tarama: <strong className="text-slate-900">{formatLastSyncTime(syncStatus?.lastScanAt)}</strong>
+                </span>
+                <span>
+                  Aktif Kaynak: <strong className="text-slate-900">{syncStatus?.activeSourcesCount ?? 0}</strong>
+                </span>
+                <span>
+                  Tarama Periyodu: <strong className="text-slate-900">{syncStatus?.scheduledScanIntervalMin ?? 60} dk</strong>
+                </span>
+                {(syncStatus?.runningJobs ?? 0) > 0 && (
+                  <span className="text-violet-700 font-extrabold">
+                    • {syncStatus?.runningJobs} otonom iş çalışıyor...
+                  </span>
+                )}
               </div>
             </div>
-            <span
-              style={{ backgroundColor: sectorTheme.priceBadgeBg, color: sectorTheme.priceBadgeText }}
-              className="text-[10px] font-extrabold px-2 py-0.5 rounded-sm flex-shrink-0 whitespace-nowrap"
-            >
-              {activeSector.name}
-            </span>
-          </div>
 
-          {/* KPI Filter Cards */}
-          <div className={`grid gap-1.5 ${showExpiryFields ? 'grid-cols-3' : 'grid-cols-2'}`}>
-            <button
-              type="button"
-              onClick={() => setFilterMode('all')}
-              className={`p-2 rounded-sm border text-left transition-all cursor-pointer ${
-                filterMode === 'all'
-                  ? 'bg-[#fffcd6] border-blue-700 ring-2 ring-blue-500/40 shadow'
-                  : 'bg-white border-slate-400 hover:bg-slate-50'
-              }`}
-            >
-              <span className="text-[10px] font-extrabold text-slate-600 uppercase block truncate">
-                {primarySectorKey === 'market' ? 'TOPLAM ÜRÜN' : 'SEKTÖR ÜRÜNÜ'}
-              </span>
-              <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
-                {sectorScopedProducts.length}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilterMode('critical')}
-              className={`p-2 rounded-sm border text-left transition-all cursor-pointer ${
-                filterMode === 'critical'
-                  ? 'bg-red-50 border-red-700 ring-2 ring-red-500/40 shadow'
-                  : 'bg-white border-slate-400 hover:bg-slate-50'
-              }`}
-            >
-              <span className="text-[10px] font-extrabold text-red-700 uppercase flex items-center gap-1 truncate">
-                <AlertTriangle className="w-3 h-3 flex-shrink-0" /> KRİTİK STOK
-              </span>
-              <div className="text-lg sm:text-xl font-black text-red-700 tabular-nums">
-                {criticalCount}
-              </div>
-            </button>
-
-            {showExpiryFields && (
+            <div className="flex flex-wrap items-center gap-1.5 flex-shrink-0">
               <button
                 type="button"
-                onClick={() => setFilterMode('expiring')}
-                className={`p-2 rounded-sm border text-left transition-all cursor-pointer ${
-                  filterMode === 'expiring'
-                    ? 'bg-amber-50 border-amber-700 ring-2 ring-amber-500/40 shadow'
-                    : 'bg-white border-slate-400 hover:bg-slate-50'
+                onClick={() => setAutoSyncEnabled((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-sm text-[11px] font-extrabold border cursor-pointer flex items-center gap-1.5 ${
+                  autoSyncEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-400'
+                    : 'bg-slate-100 text-slate-600 border-slate-300'
                 }`}
               >
-                <span className="text-[10px] font-extrabold text-amber-800 uppercase flex items-center gap-1 truncate">
-                  <Calendar className="w-3 h-3 flex-shrink-0" /> YAKLAŞAN SKT
-                </span>
-                <div className="text-lg sm:text-xl font-black text-amber-700 tabular-nums">
-                  {expiringCount}
-                </div>
+                <span className={`w-2 h-2 rounded-full ${autoSyncEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                Otomatik Güncelleme: {autoSyncEnabled ? 'Açık' : 'Kapalı'}
               </button>
-            )}
+
+              <button
+                type="button"
+                disabled={isScanningAutonomous || (syncStatus?.runningJobs ?? 0) > 0}
+                onClick={handleRunAutonomousScan}
+                className="px-3 py-1.5 rounded-sm bg-gradient-to-b from-violet-700 to-indigo-900 hover:brightness-110 disabled:opacity-60 text-white text-[11px] font-extrabold border border-indigo-950 shadow-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {isScanningAutonomous || (syncStatus?.runningJobs ?? 0) > 0
+                  ? 'Taranıyor...'
+                  : 'Otonom Tara & Fiyat Çek'}
+              </button>
+
+              <button
+                type="button"
+                disabled={isSyncingNow}
+                onClick={() => refreshFromServer(true)}
+                className="px-2.5 py-1.5 rounded-sm bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white text-[11px] font-extrabold border border-slate-900 shadow-xs flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
+                Eşitle
+              </button>
+
+              {showExcelTools && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportXLSX}
+                    className="px-2.5 py-1.5 rounded-sm bg-[#0b238c] hover:brightness-110 text-white text-[11px] font-extrabold border border-[#1e3a8a] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCsvModalOpen(true)}
+                    className="px-2.5 py-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-extrabold border border-orange-800 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Stok Listesi Yükle
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onSwitchMode) {
+                    onSwitchMode('add');
+                  } else {
+                    setEditingProduct(createBlankProduct());
+                    setIsEditModalOpen(true);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold border border-emerald-900 flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                Yeni Ürün
+              </button>
+            </div>
           </div>
 
-          {/* Action Buttons Strip */}
-          <div className={`grid gap-1.5 ${showExcelTools ? 'grid-cols-3' : 'grid-cols-1'}`}>
-            {showExcelTools && (
-              <>
+          {/* Priority, Autonomous Price List & Anomaly Filter Tabs */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-1.5">
+            {(
+              [
+                { key: 'all', label: 'TÜM ÜRÜNLER', count: sectorScopedProducts.length, active: 'bg-slate-900 text-white border-slate-950' },
+                { key: 'stock_card', label: 'STOK LİSTEM', count: summaryCounts.stockCard, active: 'bg-emerald-700 text-white border-emerald-900' },
+                { key: 'scraped', label: 'OTONOM KAZINAN', count: summaryCounts.scraped, active: 'bg-violet-700 text-white border-violet-900' },
+                { key: 'price_list', label: 'FİYAT KIYAS', count: summaryCounts.priceList, active: 'bg-sky-700 text-white border-sky-900' },
+                { key: 'zero_price', label: 'FİYATI 0 TL', count: summaryCounts.zeroPrice, active: 'bg-red-700 text-white border-red-900' },
+                { key: 'negative_stock', label: 'EKSİ STOK', count: summaryCounts.negativeStock, active: 'bg-rose-700 text-white border-rose-900' },
+                { key: 'outlier_price', label: 'ANORMAL FİYAT', count: summaryCounts.outlierPrice, active: 'bg-amber-600 text-white border-amber-800' },
+                { key: 'critical', label: 'KRİTİK STOK', count: summaryCounts.critical, active: 'bg-orange-700 text-white border-orange-900' },
+              ] as const
+            ).map((tab) => {
+              const isActive = filterMode === tab.key;
+              return (
                 <button
+                  key={tab.key}
                   type="button"
-                  onClick={handleExportXLSX}
-                  className="rounded-sm bg-gradient-to-b from-[#0b238c] to-[#040e47] hover:brightness-110 text-white font-extrabold text-[11px] border border-[#1e3a8a] shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
+                  onClick={() => setFilterMode(tab.key)}
+                  className={`px-2.5 py-1.5 rounded-sm border text-left transition-all cursor-pointer ${
+                    isActive
+                      ? `${tab.active} shadow-xs`
+                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>EXCEL (.XLSX)</span>
+                  <div className="text-[9.5px] font-extrabold tracking-wide opacity-90 truncate">
+                    {tab.label}
+                  </div>
+                  <div className="text-base font-black tabular-nums leading-tight">
+                    {tab.count}
+                  </div>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsCsvModalOpen(true)}
-                  className="rounded-sm bg-gradient-to-b from-[#fb923c] to-[#ea580c] hover:brightness-110 text-white font-extrabold text-[11px] border border-orange-800 shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>EXCEL / CSV YÜKLE</span>
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                if (onSwitchMode) {
-                  onSwitchMode('add');
-                } else {
-                  setEditingProduct(createBlankProduct());
-                  setIsEditModalOpen(true);
-                }
-              }}
-              className="rounded-sm bg-gradient-to-b from-[#16a34a] to-[#052e16] hover:brightness-110 text-white font-extrabold text-[11px] border border-emerald-900 shadow flex items-center justify-center py-2 px-2 gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[3]" />
-              <span>YENİ ÜRÜN</span>
-            </button>
+              );
+            })}
           </div>
 
-          {/* Search & Category Strip */}
-          <div className="bg-white border border-slate-400 rounded-sm p-2 shadow-sm space-y-1.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Ürün adı, marka, OEM, barkod veya PLU kodu ara..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-sm bg-white border border-slate-400 text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-700"
-              />
+          {/* Search, Sort, Page Size & Category Strip */}
+          <div className="bg-white border border-slate-300 rounded-md p-2.5 shadow-xs space-y-2">
+            <div className="flex flex-col md:flex-row gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Ürün adı (Türkçe duyarsız), marka, kategori, barkod, PLU veya OEM ara..."
+                  className="w-full pl-9 pr-3 py-1.5 rounded-sm bg-white border border-slate-300 text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-600 whitespace-nowrap">
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <select
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as InventorySortMode)}
+                    className="py-1.5 px-2 rounded-sm border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+                  >
+                    <option value="priority">Öncelik: Stok Listem Önce</option>
+                    <option value="name_asc">Ürün Adı (A → Z)</option>
+                    <option value="price_asc">Fiyat (Artan)</option>
+                    <option value="price_desc">Fiyat (Azalan)</option>
+                    <option value="stock_asc">Stok (Artan)</option>
+                    <option value="stock_desc">Stok (Azalan)</option>
+                    <option value="price_diff">Piyasa Fiyat Farkı (Büyük)</option>
+                    <option value="updated_desc">Son Güncellenen</option>
+                  </select>
+                </label>
+
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="py-1.5 px-2 rounded-sm border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+                >
+                  <option value={50}>50 / sayfa</option>
+                  <option value={100}>100 / sayfa</option>
+                  <option value={200}>200 / sayfa</option>
+                </select>
+              </div>
             </div>
 
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
@@ -1447,98 +2030,135 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   key={c}
                   type="button"
                   onClick={() => setSelectedCategory(c)}
-                  className={`px-2 py-1 rounded-sm text-[10px] font-extrabold whitespace-nowrap border cursor-pointer transition-all ${
+                  className={`px-2.5 py-1 rounded-sm text-[10px] font-extrabold whitespace-nowrap border cursor-pointer transition-all ${
                     selectedCategory === c
-                      ? 'bg-gradient-to-b from-[#16a34a] to-[#14532d] text-white border-emerald-900 shadow-sm'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-400'
+                      ? 'bg-emerald-700 text-white border-emerald-900 shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
                   }`}
                 >
                   {c}
                 </button>
               ))}
+              {showExpiryFields && summaryCounts.expiring > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterMode('expiring')}
+                  className={`px-2.5 py-1 rounded-sm text-[10px] font-extrabold whitespace-nowrap border cursor-pointer flex items-center gap-1 ${
+                    filterMode === 'expiring'
+                      ? 'bg-amber-600 text-white border-amber-800'
+                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  <Calendar className="w-3 h-3" />
+                  SKT ({summaryCounts.expiring})
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Products Table */}
-          <div className="bg-white rounded-sm border border-slate-400 overflow-hidden shadow-sm">
+          {/* Full-Width Stock & Autonomous Price Comparison Table */}
+          <div className="bg-white rounded-md border border-slate-300 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
-                <thead
-                  style={
-                    sectorTheme.layoutVariant === 'market_classic'
-                      ? undefined
-                      : { background: sectorTheme.headerGradient, borderColor: sectorTheme.headerBorder }
-                  }
-                  className={`text-white border-b uppercase font-extrabold text-[10px] ${
-                    sectorTheme.layoutVariant === 'market_classic'
-                      ? 'bg-gradient-to-b from-[#e11d48] via-[#dc2626] to-[#991b1b] border-red-900'
-                      : ''
-                  }`}
-                >
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900 text-white uppercase font-extrabold text-[10.5px] tracking-wide">
                   <tr>
-                    <th className="py-1.5 px-1.5">Ürün</th>
-                    <th className="py-1.5 px-1.5 hidden 2xl:table-cell">Barkod</th>
-                    <th className="py-1.5 px-1.5 text-right">Fiyat</th>
-                    <th className="py-1.5 px-1.5 text-right">Stok</th>
-                    <th className="py-1.5 px-1.5 text-right">İşlem</th>
+                    <th className="py-2.5 px-3">Ürün / Kaynak Önceliği</th>
+                    <th className="py-2.5 px-2.5 hidden md:table-cell">Kategori</th>
+                    <th className="py-2.5 px-2.5">Barkod / PLU</th>
+                    <th className="py-2.5 px-2.5 text-right">Satış Fiyatı</th>
+                    <th className="py-2.5 px-2.5 text-right">Otonom Piyasa Fiyatı</th>
+                    <th className="py-2.5 px-2.5 text-right">Stok</th>
+                    <th className="py-2.5 px-3 text-right">İşlem</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-300 font-semibold text-slate-900">
-                  {filteredProducts.map((p) => {
+                <tbody className="divide-y divide-slate-200 font-semibold text-slate-900">
+                  {paginatedProducts.map((p) => {
+                    const kind = getProductSourceKind(p);
                     const isCritical = p.stock <= p.minStockAlert;
+                    const isNegative = p.stock < 0;
+                    const isZeroPrice = p.price <= 0;
+                    const isOutlierPrice = p.price > 5000;
                     const isExpiring = p.expiryDate ? new Date(p.expiryDate) <= next7Days : false;
-                    const attrTags = Object.values(p.attributes || {})
-                      .map((v) => String(v || '').trim())
-                      .filter(Boolean)
-                      .slice(0, 2);
+                    const hasScraped = Boolean(p.scrapedPrice && p.scrapedPrice > 0);
+                    const diffPct =
+                      hasScraped && p.price > 0
+                        ? ((p.price - (p.scrapedPrice || 0)) / (p.scrapedPrice || 1)) * 100
+                        : null;
 
                     return (
-                      <tr key={p.id} className="hover:bg-sky-50 transition-colors">
-                        <td className="py-1.5 px-1.5">
-                          <div className="flex items-center gap-1.5">
+                      <tr
+                        key={p.id}
+                        className={`hover:bg-sky-50/80 transition-colors ${
+                          isZeroPrice || isOutlierPrice ? 'bg-red-50/35' : ''
+                        }`}
+                      >
+                        <td className="py-2 px-3">
+                          <div className="flex items-center gap-2.5">
                             {p.image ? (
                               <img
                                 src={resolveProductImageUrl(p.image)}
                                 alt={p.name}
                                 referrerPolicy="no-referrer"
-                                className="w-8 h-8 rounded-sm object-contain bg-white border border-slate-300 flex-shrink-0 p-0.5"
+                                loading="lazy"
+                                className="w-9 h-9 rounded-sm object-contain bg-white border border-slate-200 flex-shrink-0 p-0.5"
                               />
                             ) : (
-                              <span className="w-8 h-8 rounded-sm bg-slate-100 border border-slate-300 flex items-center justify-center text-slate-400 flex-shrink-0">
+                              <span className="w-9 h-9 rounded-sm bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 flex-shrink-0">
                                 <Package className="w-4 h-4" />
                               </span>
                             )}
                             <div className="min-w-0">
-                              <div className="font-bold text-slate-900 truncate max-w-[130px] sm:max-w-[160px]">
+                              <div className="font-bold text-slate-900 leading-snug line-clamp-1">
                                 {p.name}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1 text-[9px] text-slate-500">
-                                <span className="truncate max-w-[80px]">{p.category}</span>
-                                <span className="2xl:hidden font-mono text-slate-400">
-                                  • {p.pluCode ? `PLU ${p.pluCode}` : p.barcode.slice(-6)}
-                                </span>
-                                {attrTags.map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="px-1 rounded-sm bg-slate-200 text-slate-800 text-[8px] font-bold"
-                                  >
-                                    {tag}
+                              <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[9.5px]">
+                                {kind === 'stock_card' ? (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold inline-flex items-center gap-0.5">
+                                    <ShieldCheck className="w-2.5 h-2.5" />
+                                    STOK LİSTEM
                                   </span>
-                                ))}
+                                ) : kind === 'scraped' ? (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-violet-100 text-violet-900 border border-violet-300 font-extrabold inline-flex items-center gap-0.5">
+                                    <Sparkles className="w-2.5 h-2.5" />
+                                    OTONOM
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-slate-100 text-slate-700 border border-slate-300 font-bold">
+                                    MANUEL
+                                  </span>
+                                )}
+                                {p.brand && (
+                                  <span className="text-slate-600 font-bold">{p.brand}</span>
+                                )}
+                                {isZeroPrice && (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-red-600 text-white font-extrabold">
+                                    0 TL
+                                  </span>
+                                )}
+                                {isOutlierPrice && (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-amber-500 text-white font-extrabold">
+                                    ANORMAL FİYAT
+                                  </span>
+                                )}
+                                {isNegative && (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-rose-700 text-white font-extrabold">
+                                    EKSİ STOK
+                                  </span>
+                                )}
                                 {p.isWeighable && (
-                                  <span className="px-1 rounded-sm bg-emerald-700 text-white text-[8px] font-extrabold inline-flex items-center gap-0.5">
-                                    <Scale className="w-2 h-2" />
+                                  <span className="px-1 rounded-sm bg-emerald-700 text-white font-extrabold inline-flex items-center gap-0.5">
+                                    <Scale className="w-2.5 h-2.5" />
                                     KG
                                   </span>
                                 )}
                                 {p.hasSerialImei && (
-                                  <span className="px-1 rounded-sm bg-purple-700 text-white text-[8px] font-extrabold inline-flex items-center gap-0.5">
-                                    <Cpu className="w-2 h-2" />
+                                  <span className="px-1 rounded-sm bg-purple-700 text-white font-extrabold inline-flex items-center gap-0.5">
+                                    <Cpu className="w-2.5 h-2.5" />
                                     SN
                                   </span>
                                 )}
                                 {isExpiring && (
-                                  <span className="px-1 rounded-sm bg-amber-200 text-amber-950 text-[8px] font-bold">
+                                  <span className="px-1 rounded-sm bg-amber-200 text-amber-950 font-bold">
                                     SKT
                                   </span>
                                 )}
@@ -1547,7 +2167,13 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                           </div>
                         </td>
 
-                        <td className="py-1.5 px-1.5 font-mono text-[10px] text-slate-700 hidden 2xl:table-cell">
+                        <td className="py-2 px-2.5 hidden md:table-cell">
+                          <span className="inline-block px-2 py-0.5 rounded-sm bg-slate-100 text-slate-800 border border-slate-200 text-[10px] font-bold whitespace-nowrap">
+                            {p.category}
+                          </span>
+                        </td>
+
+                        <td className="py-2 px-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
                           <div>{p.barcode}</div>
                           {p.pluCode && (
                             <span className="inline-block text-[9px] bg-amber-200 text-amber-950 font-extrabold px-1 rounded-sm">
@@ -1556,14 +2182,65 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                           )}
                         </td>
 
-                        <td className="py-1.5 px-1.5 text-right font-mono font-black text-red-700 text-xs tabular-nums whitespace-nowrap">
-                          {formatTR(p.price)} TL
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div
+                            className={`text-sm font-black ${
+                              isZeroPrice || isOutlierPrice ? 'text-red-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {formatTR(p.price)} TL
+                          </div>
+                          {p.costPrice > 0 && (
+                            <div className="text-[10px] text-slate-500 font-semibold">
+                              Alış: {formatTR(p.costPrice)} TL
+                            </div>
+                          )}
                         </td>
 
-                        <td className="py-1.5 px-1.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                          {hasScraped ? (
+                            <div className="inline-flex flex-col items-end gap-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-black text-indigo-800 text-xs tabular-nums">
+                                  {formatTR(p.scrapedPrice || 0)} TL
+                                </span>
+                                {diffPct !== null && Math.abs(diffPct) >= 1 && (
+                                  <span
+                                    className={`text-[9.5px] font-extrabold px-1 rounded-sm tabular-nums ${
+                                      diffPct > 0
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : 'bg-emerald-100 text-emerald-900'
+                                    }`}
+                                  >
+                                    {diffPct > 0 ? `+${diffPct.toFixed(0)}%` : `${diffPct.toFixed(0)}%`}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={applyingPriceId === p.id}
+                                  onClick={() => handleApplyScrapedPrice(p)}
+                                  className="px-1.5 py-0.5 rounded-sm bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white text-[9.5px] font-extrabold cursor-pointer"
+                                  title="Bu otonom piyasa fiyatını satış fiyatına uygula"
+                                >
+                                  {applyingPriceId === p.id ? '...' : 'Uygula'}
+                                </button>
+                              </div>
+                              <span className="text-[9.5px] text-slate-500 font-semibold max-w-[180px] truncate">
+                                {p.scrapedSourceName || 'Otonom Kaynak'}
+                                {(p.scrapedSourceCount ?? 0) > 1 ? ` (+${(p.scrapedSourceCount ?? 1) - 1})` : ''}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[10.5px] text-slate-400 font-semibold">—</span>
+                          )}
+                        </td>
+
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                           <span
-                            className={`text-[10px] font-extrabold px-1 py-0.5 rounded-sm ${
-                              isCritical
+                            className={`text-xs font-extrabold px-2 py-0.5 rounded-sm ${
+                              isNegative
+                                ? 'bg-rose-700 text-white'
+                                : isCritical
                                 ? 'bg-red-100 text-red-800 border border-red-300'
                                 : 'text-slate-900'
                             }`}
@@ -1572,16 +2249,16 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                           </span>
                         </td>
 
-                        <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
                             {showLabelPrintBtn && (
                               <button
                                 type="button"
                                 onClick={() => setSelectedProductForLabel(p)}
                                 title="Termal Etiket Yazdır"
-                                className="p-1 rounded-sm bg-orange-600 hover:bg-orange-500 text-white border border-orange-800 cursor-pointer"
+                                className="p-1.5 rounded-sm bg-orange-600 hover:bg-orange-500 text-white border border-orange-800 cursor-pointer"
                               >
-                                <Printer className="w-3 h-3" />
+                                <Printer className="w-3.5 h-3.5" />
                               </button>
                             )}
 
@@ -1592,18 +2269,18 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                                 setIsEditModalOpen(true);
                               }}
                               title="Ürünü Düzenle"
-                              className="p-1 rounded-sm bg-blue-700 hover:bg-blue-600 text-white border border-blue-900 cursor-pointer"
+                              className="p-1.5 rounded-sm bg-blue-700 hover:bg-blue-600 text-white border border-blue-900 cursor-pointer"
                             >
-                              <Edit2 className="w-3 h-3" />
+                              <Edit2 className="w-3.5 h-3.5" />
                             </button>
 
                             <button
                               type="button"
                               onClick={() => setProductToDelete(p)}
                               title="Ürünü Sil"
-                              className="p-1 rounded-sm bg-red-700 hover:bg-red-600 text-white border border-red-900 cursor-pointer"
+                              className="p-1.5 rounded-sm bg-red-700 hover:bg-red-600 text-white border border-red-900 cursor-pointer"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </td>
@@ -1611,15 +2288,51 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                     );
                   })}
 
-                  {filteredProducts.length === 0 && (
+                  {paginatedProducts.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-slate-500 font-bold">
-                        Filtreye uyan ürün bulunamadı.
+                      <td colSpan={7} className="py-12 text-center text-slate-500 font-bold text-sm">
+                        Seçili filtreye veya aramaya uyan ürün bulunamadı.
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* Pagination Footer */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-3 py-2 bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-700">
+              <span>
+                Toplam <strong className="text-slate-900">{filteredProducts.length}</strong> ürün listeleniyor
+                {filteredProducts.length > 0 && (
+                  <>
+                    {' '}({(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredProducts.length)} arası)
+                  </>
+                )}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded-sm bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  Önceki
+                </button>
+                <span className="px-2 font-mono font-black text-slate-900 tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded-sm bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                >
+                  Sonraki
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2229,18 +2942,29 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             <div className="p-4 space-y-3 text-xs overflow-y-auto">
               <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-sm flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="font-black text-emerald-950">Excel (.xlsx / .xls) veya CSV Dosyası Seç</div>
-                  <div className="text-[11px] text-emerald-800">Doğrudan çalışma kitabından ürün kataloğunu içeri aktarın.</div>
+                  <div className="font-black text-emerald-950">Excel (.xlsx), CSV veya 49 Sütun Stok Kartı (.csv/.tsv) Seç</div>
+                  <div className="text-[11px] text-emerald-800">
+                    Türkçe Windows-1254 / UTF-8 kodlama, sekmeyle (TAB) ayrılmış dosya ve virgüllü fiyatlar otomatik tanınır.
+                  </div>
                 </div>
-                <label className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer">
-                  <span>DOSYA SEÇ (.XLSX/.CSV)</span>
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    className="hidden"
-                    onChange={(e) => handleImportSpreadsheetFile(e.target.files?.[0])}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleLoadAttachedStockCardCsv}
+                    className="px-3 py-1.5 rounded-sm bg-[#0b238c] hover:bg-blue-900 text-white font-extrabold cursor-pointer"
+                  >
+                    EKLİ stok_kart.csv YÜKLE
+                  </button>
+                  <label className="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold cursor-pointer">
+                    <span>DOSYA SEÇ (.XLSX/.CSV)</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.csv,.tsv,.txt"
+                      className="hidden"
+                      onChange={(e) => handleImportSpreadsheetFile(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="flex items-center justify-between">
@@ -2316,7 +3040,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           setIsAddCameraBarcodeOpen(false);
           setNewProductForm((prev) => ({ ...prev, barcode: code }));
           audioService.beepBarcode();
-          showToast(`Kamera barkodu yazıldı: ${code} (${symbology})`, 'ok');
+          showToast(`Kamera barkodu yazıldı: ${code} (${symbology}) — ürün bilgisi aranıyor...`, 'ok');
+          runBarcodeProductLookup(code, true).catch(() => {});
         }}
       />
 

@@ -15,7 +15,7 @@ import { parseBarcodeInput } from '../../services/barcodeParser';
 import { hardwareManager } from '../../services/hardwareService';
 import { storageService } from '../../services/storageService';
 import { audioService } from '../../services/audioService';
-import { apiFetch, getAuthToken } from '../../services/apiClient';
+import { apiFetch, getAuthToken, lookupProductByBarcodeApi, type BarcodeLookupResponse } from '../../services/apiClient';
 import { assistantEventBus } from '../../services/assistantEventBus';
 import {
   filterProductsForSectors,
@@ -25,6 +25,10 @@ import {
 } from '../../shared/sectorRegistry';
 import { getSectorTheme } from '../../shared/sectorThemes';
 import { getSectorUxProfile } from '../../shared/sectorUxProfiles';
+import {
+  foldTurkishSearchText,
+  matchBarcodeCandidates,
+} from '../../shared/marketCategoryClassifier';
 import { AppLang, translate } from '../../shared/i18n';
 import { attachUniversalHidScannerListener, subscribeSerialScans } from '../../services/universalScanner';
 import { SectorCheckoutTools } from './SectorCheckoutTools';
@@ -35,6 +39,12 @@ import { CashMovementModal } from './CashMovementModal';
 import { CustomerSelectModal } from './CustomerSelectModal';
 import { CameraBarcodeModal } from '../hardware/CameraBarcodeModal';
 import { CustomerDisplayScreen, publishCustomerDisplayState } from './CustomerDisplayScreen';
+import {
+  inspectCustomerScreenCapability,
+  launchCustomerScreenToSecondPanel,
+  stopCustomerScreenSecondPanel,
+  type WebDualScreenInfo,
+} from '../../services/customerDisplayBridge';
 import {
   Trash2,
   Plus,
@@ -53,7 +63,7 @@ import {
   Sparkles,
   ArrowRight,
   Monitor,
-  Copy,
+  Tv,
 } from 'lucide-react';
 
 import {
@@ -187,6 +197,8 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
   const [isCustomerSelectOpen, setIsCustomerSelectOpen] = useState(false);
   const [isCameraScanOpen, setIsCameraScanOpen] = useState(false);
   const [isCustomerDisplayModalOpen, setIsCustomerDisplayModalOpen] = useState(false);
+  const [dualScreenInfo, setDualScreenInfo] = useState<WebDualScreenInfo | null>(null);
+  const [dualScreenBusy, setDualScreenBusy] = useState(false);
   const [lastDisplaySaleMeta, setLastDisplaySaleMeta] = useState<{
     receiptNo: string;
     paidAmount: number;
@@ -198,6 +210,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     price: number;
   } | null>(null);
   const [unknownScannedBarcode, setUnknownScannedBarcode] = useState<string | null>(null);
+  const [unknownBarcodeInfo, setUnknownBarcodeInfo] = useState<BarcodeLookupResponse | null>(null);
+  const [unknownBarcodeLoading, setUnknownBarcodeLoading] = useState(false);
+  const unknownLookupSeqRef = useRef(0);
 
   // Voice AI Checkout State
   const [voiceCommand, setVoiceCommand] = useState('');
@@ -302,19 +317,33 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
       Date.now() - lastDisplaySaleMeta.completedAt < 25000;
 
     publishCustomerDisplayState({
-      businessName: businessProfile?.businessName || 'TG YAZAR KASA POS',
+      businessName: businessProfile?.businessName || 'TG POS İşletmem',
       receiptNo: isRecentCompletion
         ? lastDisplaySaleMeta!.receiptNo
-        : `F-${String(nextInvoiceNo).padStart(4, '0')}`,
+        : activeCart.items.length > 0
+        ? `F-${String(nextInvoiceNo).padStart(4, '0')}`
+        : '',
       customerName: selectedCustomer?.name,
-      items: activeCart.items.map((i) => ({
-        id: i.id,
-        name: i.name,
-        quantity: i.quantity,
-        unit: i.unit,
-        unitPrice: i.unitPrice,
-        total: i.total,
-      })),
+      items: activeCart.items.map((i) => {
+        const gross = Number(i.unitPrice || 0) * Number(i.quantity || 0);
+        const discPct = Number(i.discountPercent || 0);
+        const discAmt = discPct > 0 ? (gross * discPct) / 100 : 0;
+        return {
+          id: i.id,
+          barcode: i.barcode,
+          name: i.name,
+          description: i.notes || i.variantLabel || i.name,
+          quantity: i.quantity,
+          unit: i.unit,
+          unitPrice: i.unitPrice,
+          vatRate: i.vatRate,
+          discountPercent: discPct,
+          discountAmount: discAmt,
+          grossTotal: gross,
+          netTotal: i.total,
+          total: i.total,
+        };
+      }),
       subtotal: cartCalculation.subtotal,
       discountTotal: cartCalculation.discountTotal,
       grandTotal: isRecentCompletion ? 0 : cartCalculation.grandTotal,
@@ -509,60 +538,132 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     const trimmed = raw.trim();
     if (!trimmed) return;
 
-    const parsed = parseBarcodeInput(trimmed);
+    const addMatchedProduct = (prod: Product, qtyOverride?: number, isWeighed = false) => {
+      setUnknownScannedBarcode(null);
+      setUnknownBarcodeInfo(null);
+      const qtyToAdd =
+        qtyOverride !== undefined
+          ? qtyOverride
+          : parsedMiktar || (prod.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1);
+      addOrPromptProductToCart(prod, qtyToAdd, isWeighed || prod.isWeighable);
+      setMiktarBuffer('');
+      audioService.beepBarcode();
+      setSearchQuery('');
+    };
 
+    // 1. Exact & normalized barcode / PLU / manufacturerCode / packBarcode / boxBarcode match FIRST
+    //    (prevents real 13-digit barcodes starting with 27/28/29 from being hijacked before exact check)
+    const directMatch = products.find((p) =>
+      matchBarcodeCandidates(trimmed, p.barcode, p.pluCode, p.manufacturerCode, p.unitConversions)
+    );
+    if (directMatch) {
+      addMatchedProduct(directMatch);
+      return;
+    }
+
+    // 2. Scale barcode (EAN-13 weight/price prefix 27/28/29)
+    const parsed = parseBarcodeInput(trimmed);
     if (parsed.isScaleBarcode && parsed.scaleData) {
-      const foundProduct = products.find((p) => p.pluCode === parsed.scaleData?.pluCode);
-      if (foundProduct) {
-        setUnknownScannedBarcode(null);
+      const foundScaleProduct = products.find((p) =>
+        matchBarcodeCandidates(parsed.scaleData!.pluCode, p.barcode, p.pluCode)
+      );
+      if (foundScaleProduct) {
         if (parsed.scaleData.type === 'weight' && parsed.scaleData.value > 0) {
-          addProductToCart(foundProduct, parsed.scaleData.value, true);
-          audioService.beepBarcode();
-          setSearchQuery('');
+          addMatchedProduct(foundScaleProduct, parsed.scaleData.value, true);
           return;
         }
-        if (parsed.scaleData.type === 'price' && parsed.scaleData.value > 0 && foundProduct.price > 0) {
-          const calculatedQty = parsed.scaleData.value / foundProduct.price;
-          addProductToCart(foundProduct, calculatedQty, true);
-          audioService.beepBarcode();
-          setSearchQuery('');
+        if (parsed.scaleData.type === 'price' && parsed.scaleData.value > 0 && foundScaleProduct.price > 0) {
+          const calculatedQty = parsed.scaleData.value / foundScaleProduct.price;
+          addMatchedProduct(foundScaleProduct, calculatedQty, true);
           return;
         }
       }
     }
 
-    const foundByBarcodeOrPlu = products.find(
-      (p) => p.barcode === parsed.lookupCode || p.pluCode === parsed.lookupCode
+    // 3. Turkish-safe name / brand search fallback (fixes 'KİNDER' vs 'kinder', 'FAİRY' vs 'fairy', etc.)
+    const foldedQuery = foldTurkishSearchText(trimmed);
+    const nameMatches = products.filter(
+      (p) =>
+        foldTurkishSearchText(p.name).includes(foldedQuery) ||
+        (p.brand ? foldTurkishSearchText(p.brand).includes(foldedQuery) : false)
     );
-
-    if (foundByBarcodeOrPlu) {
-      setUnknownScannedBarcode(null);
-      const qtyToAdd =
-        parsedMiktar ||
-        (foundByBarcodeOrPlu.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1);
-      addOrPromptProductToCart(foundByBarcodeOrPlu, qtyToAdd, foundByBarcodeOrPlu.isWeighable);
-      setMiktarBuffer('');
-      audioService.beepBarcode();
-      setSearchQuery('');
+    if (nameMatches.length === 1) {
+      addMatchedProduct(nameMatches[0]);
+      return;
+    }
+    if (nameMatches.length > 1) {
+      // Exact folded name match wins immediately; otherwise keep searchQuery so grid shows matches
+      const exactName = nameMatches.find((p) => foldTurkishSearchText(p.name) === foldedQuery);
+      if (exactName) {
+        addMatchedProduct(exactName);
+      } else {
+        setUnknownScannedBarcode(null);
+        showToast(`${nameMatches.length} ürün eşleşti — sağ listeden seçin`, 'ok');
+      }
       return;
     }
 
-    // Fallback: if single exact/clear name match exists when clicking BUL
-    const nameMatches = products.filter((p) =>
-      p.name.toLowerCase().includes(trimmed.toLowerCase())
-    );
-    if (nameMatches.length === 1) {
-      const prod = nameMatches[0];
-      setUnknownScannedBarcode(null);
-      const qtyToAdd =
-        parsedMiktar || (prod.isWeighable && effectiveWeightKg > 0 ? effectiveWeightKg : 1);
-      addOrPromptProductToCart(prod, qtyToAdd, prod.isWeighable);
-      setMiktarBuffer('');
-      audioService.beepBarcode();
-      setSearchQuery('');
-    } else if (nameMatches.length === 0) {
+    // 4. Server DB fallback (handles stale client state after bulk imports)
+    if (getAuthToken()) {
+      const seq = ++unknownLookupSeqRef.current;
+      setUnknownBarcodeLoading(true);
+      setUnknownBarcodeInfo(null);
+      lookupProductByBarcodeApi(trimmed, true)
+        .then((info) => {
+          if (unknownLookupSeqRef.current !== seq) return;
+          if (info.found && info.source === 'local_db' && info.existingProductId) {
+            const hydrated: Product = {
+              id: info.existingProductId,
+              barcode: info.barcode || trimmed,
+              name: info.name || trimmed,
+              brand: info.brand,
+              model: info.model,
+              category: info.category || 'GENEL & DİĞER',
+              sectorKey: businessProfile?.primarySector || 'market',
+              unit: (info.unit as Product['unit']) || 'piece',
+              price: Number(info.price ?? 0),
+              costPrice: Number(info.price ?? 0) * 0.7,
+              vatRate: (info.vatRate === 1 || info.vatRate === 20 ? info.vatRate : 10) as 1 | 10 | 20,
+              stock: 0,
+              minStockAlert: 5,
+              isWeighable: info.unit === 'kg' || info.unit === 'g',
+              favorite: false,
+            };
+            addMatchedProduct(hydrated);
+            // Refresh full client catalog silently so subsequent scans hit memory
+            apiFetch('/api/products')
+              .then((r) => (r.ok ? r.json() : null))
+              .then((list) => {
+                if (Array.isArray(list)) {
+                  storageService.saveProducts(list);
+                  setProducts(list);
+                }
+              })
+              .catch(() => {});
+            return;
+          }
+          audioService.beepError();
+          setUnknownScannedBarcode(trimmed);
+          setUnknownBarcodeInfo(info);
+          setSearchQuery('');
+          showToast(`${translate(lang, 'unknown_barcode_title')}: ${trimmed}`, 'err');
+        })
+        .catch(() => {
+          if (unknownLookupSeqRef.current !== seq) return;
+          audioService.beepError();
+          setUnknownScannedBarcode(trimmed);
+          setSearchQuery('');
+          showToast(`${translate(lang, 'unknown_barcode_title')}: ${trimmed}`, 'err');
+        })
+        .finally(() => {
+          if (unknownLookupSeqRef.current === seq) {
+            setUnknownBarcodeLoading(false);
+          }
+        });
+    } else {
       audioService.beepError();
       setUnknownScannedBarcode(trimmed);
+      setUnknownBarcodeInfo(null);
       setSearchQuery('');
       showToast(`${translate(lang, 'unknown_barcode_title')}: ${trimmed}`, 'err');
     }
@@ -1415,14 +1516,14 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
       <div
         style={{ backgroundColor: sectorTheme.workspaceBg }}
         className={`flex-1 min-h-0 flex overflow-hidden ${
-          embedded ? '' : 'p-1 gap-1'
+          embedded ? '' : 'p-2 gap-2'
         }`}
       >
         {/* --------------------------------------------------------------- */}
         {/* ZONE 2: SEKTÖREL İŞLEM BAR, TUŞ TAKIMI VE SEPET LİSTESİ         */}
         {/* --------------------------------------------------------------- */}
         <div
-          className={`${embedded ? 'flex-1' : sectorUx.registerFlexClass} min-w-0 flex-col gap-1 overflow-hidden h-full ${
+          className={`${embedded ? 'flex-1' : sectorUx.registerFlexClass} min-w-0 flex-col gap-2 overflow-hidden h-full ${
             !embedded && mobileSection === 'catalog' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -1462,23 +1563,23 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
 
           {/* TOP SUB-GRID: Full Classic Numpad Mode OR Sleek Compact Bar */}
           {showNumpad ? (
-            <div className="grid grid-cols-12 gap-1.5 flex-shrink-0">
-              {/* Left Half of Top Area (6 cols) */}
-              <div className="col-span-7 sm:col-span-6 flex flex-col gap-1.5">
+            <div className="grid grid-cols-12 gap-2 flex-shrink-0">
+              {/* Left Half of Top Area (7 cols on standard desktops for spacious total & barcode bar) */}
+              <div className="col-span-7 flex flex-col gap-1 min-w-0">
                 {/* Emerald Total Display Box */}
                 <div
                   style={{
                     backgroundColor: sectorTheme.totalBoxBg,
                     borderColor: sectorTheme.totalBoxBorder,
                   }}
-                  className="relative border rounded-lg px-3 py-2.5 flex flex-col justify-center min-h-[76px] shadow-[inset_0_1px_0_rgba(16,185,129,0.2)]"
+                  className="relative border rounded-lg px-3 py-1.5 flex flex-col justify-center min-h-[64px] shadow-[inset_0_1px_0_rgba(16,185,129,0.2)]"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
                       ÖDENECEK TOPLAM
                     </span>
                     <span
-                      className={`text-[10px] font-black tracking-wide px-1.5 py-0.5 rounded-sm border ${
+                      className={`text-[10px] font-black tracking-wide px-2 py-0.5 rounded-sm border ${
                         isRefundMode
                           ? 'bg-sky-950/80 border-sky-400/50 text-sky-300'
                           : activePayMode === 'card'
@@ -1491,7 +1592,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     {selectedCustomer ? (
-                      <span className="text-[10.5px] font-bold text-slate-300 truncate max-w-[110px]">
+                      <span className="text-[11px] font-bold text-slate-300 truncate max-w-[130px]">
                         {selectedCustomer.name}
                       </span>
                     ) : (
@@ -1499,9 +1600,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                     )}
                     <div
                       style={{ color: sectorTheme.totalTextColor }}
-                      className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight leading-none text-right"
+                      className="text-2xl sm:text-3xl xl:text-[34px] font-black font-mono tabular-nums tracking-tight leading-none text-right"
                     >
-                      {formatTR(cartCalculation.grandTotal)} <span className="text-lg sm:text-xl font-extrabold">TL</span>
+                      {formatTR(cartCalculation.grandTotal)} <span className="text-base sm:text-lg font-extrabold">TL</span>
                     </div>
                   </div>
                 </div>
@@ -1521,8 +1622,8 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                         : 'border-[#163c78]'
                     }`}
                   >
-                    <div className="bg-gradient-to-b from-[#0f3470] to-[#081f47] text-sky-100 text-[11px] font-bold py-0.5 leading-tight flex items-center justify-between px-2 border-b border-[#184384]">
-                      <span>Miktar</span>
+                    <div className="bg-gradient-to-b from-[#0f3470] to-[#081f47] text-sky-100 text-[11px] font-black py-1 leading-tight flex items-center justify-between px-2 border-b border-sky-400/40">
+                      <span>MİKTAR</span>
                       {!sectorHasScale && (
                         <span
                           onClick={(e) => {
@@ -1536,12 +1637,12 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="bg-[#051024] text-white font-black font-mono text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
+                    <div className="bg-[#051024] text-white font-black font-mono text-2xl sm:text-[26px] py-2 tabular-nums leading-none">
                       {miktarBuffer || '0'}
                     </div>
                   </button>
 
-                  {/* Kilogram Box */}
+                  {/* Terazi (KG) Box */}
                   {isScaleVisible && (
                     <button
                       type="button"
@@ -1556,25 +1657,25 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                           : 'border-[#163c78]'
                       }`}
                     >
-                      <div className="bg-gradient-to-b from-[#0b4f3a] to-[#052e22] text-emerald-100 text-[11px] font-bold py-0.5 leading-tight flex items-center justify-center gap-1 border-b border-emerald-700/60">
-                        <span>Kilogram</span>
+                      <div className="bg-gradient-to-b from-[#0b4f3a] to-[#052e22] text-emerald-100 text-[11px] font-black py-1 leading-tight flex items-center justify-center gap-1 border-b border-emerald-500/40">
+                        <span>TERAZİ (KG)</span>
                         {scaleState.isStable && (
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" title="Terazi Sabit" />
                         )}
                       </div>
-                      <div className="bg-[#031814] text-[#22c55e] font-black font-mono text-lg sm:text-xl py-0.5 tabular-nums leading-tight">
+                      <div className="bg-[#031814] text-[#22c55e] font-black font-mono text-xl sm:text-2xl py-2 tabular-nums leading-none">
                         {kilogramBuffer
-                          ? kilogramBuffer
+                          ? `${kilogramBuffer} kg`
                           : effectiveWeightKg === 0
-                          ? '0'
-                          : effectiveWeightKg.toFixed(3).replace('.', ',')}
+                          ? '0,000 kg'
+                          : `${effectiveWeightKg.toFixed(3).replace('.', ',')} kg`}
                       </div>
                     </button>
                   )}
                 </div>
 
                 {/* Barcode Input + Camera + BUL Button */}
-                <div className="flex items-stretch gap-1">
+                <div className="flex items-stretch gap-1.5">
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -1587,7 +1688,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       }
                     }}
                     placeholder={sectorUx.searchPlaceholder}
-                    className={`flex-1 min-w-0 bg-[#040e21] border px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-slate-100 placeholder-slate-400 rounded-md focus:outline-none ${
+                    className={`flex-1 min-w-0 bg-[#040e21] border px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-100 placeholder-slate-400 rounded-md focus:outline-none ${
                       numpadTarget === 'barcode'
                         ? 'border-sky-400 ring-1 ring-sky-400/50'
                         : 'border-[#184384]'
@@ -1597,28 +1698,28 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                     type="button"
                     onClick={() => setIsCameraScanOpen(true)}
                     title={translate(lang, 'camera_scan')}
-                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-sky-300 font-bold text-xs border border-[#1a4991] shadow cursor-pointer flex items-center justify-center"
+                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-sky-300 font-bold text-xs border border-[#1a4991] shadow cursor-pointer flex items-center justify-center flex-shrink-0"
                   >
                     <Camera className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => processScannedBarcode(searchQuery)}
-                    className="px-3 py-1.5 rounded-md bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-110 active:scale-95 text-white font-bold text-xs border border-sky-400/50 shadow cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-md bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-110 active:scale-95 text-white font-bold text-xs border border-sky-400/50 shadow cursor-pointer flex-shrink-0"
                   >
                     {translate(lang, 'find_btn')}
                   </button>
                 </div>
               </div>
 
-              {/* Right Half of Top Area: Numpad (6 cols) */}
-              <div className="col-span-5 sm:col-span-6 grid grid-cols-3 gap-1">
+              {/* Right Half of Top Area: Numpad (5 cols) */}
+              <div className="col-span-5 grid grid-cols-3 gap-1.5">
                 {['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', 'SİL'].map((key) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => handleNumpadPress(key)}
-                    className={`rounded-md active:scale-[0.96] font-bold text-base sm:text-lg border shadow-sm flex items-center justify-center cursor-pointer transition-all ${
+                    className={`min-h-[34px] rounded-md active:scale-[0.96] font-bold text-base sm:text-lg border shadow-sm flex items-center justify-center cursor-pointer transition-all ${
                       key === 'SİL'
                         ? 'bg-gradient-to-b from-[#7f1d1d] to-[#450a0a] hover:brightness-115 text-rose-100 border-rose-500/40'
                         : 'bg-gradient-to-b from-[#0d2754] to-[#06132b] hover:from-[#133775] hover:to-[#091d42] text-white border-[#1b4a91]'
@@ -1632,13 +1733,13 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           ) : (
             /* Sleek Compact Header for Boutique Showcase, Hospitality Tables & Live Scale Counters */
             <div className="space-y-1.5 flex-shrink-0">
-              <div className="grid grid-cols-12 gap-1.5 items-stretch">
+              <div className="grid grid-cols-12 gap-2 items-stretch">
                 <div
                   style={{
                     backgroundColor: sectorTheme.totalBoxBg,
                     borderColor: sectorTheme.totalBoxBorder,
                   }}
-                  className="col-span-6 relative border rounded-lg px-3 py-2 flex items-center justify-between shadow-inner"
+                  className="col-span-6 xl:col-span-5 relative border rounded-lg px-3.5 py-2 flex items-center justify-between gap-2 shadow-inner"
                 >
                   <div className="min-w-0">
                     <div className="text-[10px] font-black tracking-wide uppercase truncate text-emerald-400">
@@ -1652,13 +1753,13 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                   </div>
                   <div
                     style={{ color: sectorTheme.totalTextColor }}
-                    className="text-2xl sm:text-3xl font-black font-mono tabular-nums tracking-tight leading-none"
+                    className="text-xl sm:text-2xl xl:text-3xl font-black font-mono tabular-nums tracking-tight leading-none whitespace-nowrap"
                   >
                     {formatTR(cartCalculation.grandTotal)} TL
                   </div>
                 </div>
 
-                <div className="col-span-6 flex items-stretch gap-1">
+                <div className="col-span-6 xl:col-span-7 flex items-stretch gap-1.5">
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -1697,53 +1798,33 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             </div>
           )}
 
-          {/* Voice AI Auto-Checkout Bar (Works across all 22 sectors, Mic + Text input) */}
-          <div className="flex items-stretch gap-1.5 bg-[#07142b] border border-[#163c78] rounded-md p-1 flex-shrink-0">
-            <button
-              type="button"
-              onClick={handleToggleVoiceMic}
-              title={translate(lang, 'voice_ai_btn')}
-              className={`px-2.5 py-1 rounded-md font-extrabold text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0 transition-colors ${
-                isVoiceListening
-                  ? 'bg-red-600 text-white'
-                  : 'bg-[#0e2d63] hover:bg-[#14408a] border border-sky-500/40 text-sky-100'
-              }`}
-            >
-              {isVoiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-sky-300" />}
-              <span className="hidden sm:inline">{isVoiceListening ? 'Dinliyor...' : translate(lang, 'voice_ai_btn')}</span>
-            </button>
-            <input
-              type="text"
-              value={voiceCommand}
-              onChange={(e) => setVoiceCommand(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && voiceCommand.trim()) {
-                  e.preventDefault();
-                  handleRunVoiceCheckout();
-                }
-              }}
-              placeholder={translate(lang, 'voice_placeholder')}
-              className="flex-1 min-w-0 px-2.5 py-1 text-xs font-medium text-slate-100 placeholder-slate-400 bg-[#040e21] border border-[#184384] rounded-md focus:outline-none focus:border-sky-400"
-            />
-            <button
-              type="button"
-              disabled={isVoiceLoading || !voiceCommand.trim()}
-              onClick={() => handleRunVoiceCheckout()}
-              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer flex-shrink-0"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{isVoiceLoading ? '...' : translate(lang, 'voice_calc_btn')}</span>
-            </button>
-          </div>
 
           {/* Unknown Barcode Warning + Direct Add Product Navigation */}
           {unknownScannedBarcode && (
             <div className="px-2.5 py-1.5 rounded-md bg-amber-950/80 border border-amber-500/60 text-amber-100 text-[11px] font-bold flex items-center justify-between gap-2 flex-shrink-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span className="truncate">
-                  {translate(lang, 'unknown_barcode_title')}: <strong className="font-mono">{unknownScannedBarcode}</strong>
-                </span>
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="truncate">
+                    {translate(lang, 'unknown_barcode_title')}: <strong className="font-mono">{unknownScannedBarcode}</strong>
+                  </div>
+                  {unknownBarcodeLoading ? (
+                    <div className="text-[10px] font-semibold text-amber-200/90">
+                      Ürün adı, marka ve kategori sorgulanıyor...
+                    </div>
+                  ) : unknownBarcodeInfo?.found ? (
+                    <div className="text-[10px] font-semibold text-emerald-200 truncate">
+                      {unknownBarcodeInfo.name || '-'}
+                      {unknownBarcodeInfo.brand ? ` • ${unknownBarcodeInfo.brand}` : ''}
+                      {unknownBarcodeInfo.category ? ` • ${unknownBarcodeInfo.category}` : ''}
+                      {` (${unknownBarcodeInfo.sourceLabel})`}
+                    </div>
+                  ) : unknownBarcodeInfo ? (
+                    <div className="text-[10px] font-normal text-amber-200/80 truncate">
+                      {unknownBarcodeInfo.message || 'Katalogda ürün bilgisi bulunamadı.'}
+                    </div>
+                  ) : null}
+                </div>
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 {onNavigateToAddProductWithBarcode && (
@@ -1752,6 +1833,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                     onClick={() => {
                       const code = unknownScannedBarcode;
                       setUnknownScannedBarcode(null);
+                      setUnknownBarcodeInfo(null);
                       onNavigateToAddProductWithBarcode(code);
                     }}
                     className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
@@ -1762,7 +1844,10 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setUnknownScannedBarcode(null)}
+                  onClick={() => {
+                    setUnknownScannedBarcode(null);
+                    setUnknownBarcodeInfo(null);
+                  }}
                   className="p-0.5 text-amber-300 hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1921,31 +2006,31 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             </div>
           )}
 
-          {/* CART ITEMS TABLE (Midnight Navy Aesthetic) */}
-          <div className="flex-1 min-h-0 flex flex-col bg-[#051024] border border-[#164182] rounded-xl overflow-hidden shadow-[inset_0_1px_0_rgba(56,189,248,0.12)]">
+          {/* CART ITEMS TABLE (Midnight Navy Aesthetic with glowing cyan dividers) */}
+          <div className="flex-1 min-h-[250px] flex flex-col bg-[#051024] border border-sky-400/45 rounded-xl overflow-hidden shadow-[0_0_20px_rgba(14,165,233,0.14),inset_0_1px_0_rgba(56,189,248,0.24)]">
             {/* Table Title Header */}
-            <div className="px-3 py-2 bg-gradient-to-r from-[#081d42] to-[#061530] border-b border-[#164182] flex items-center justify-between flex-shrink-0">
+            <div className="px-3.5 py-2 bg-gradient-to-r from-[#0a2554] via-[#071c40] to-[#05132b] border-b border-sky-400/40 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-xs font-black tracking-wide text-white truncate">
-                <ShoppingCart className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                <ShoppingCart className="w-3.5 h-3.5 text-sky-300 flex-shrink-0" />
                 <span className="truncate">
                   {sectorUx.cartTitle.toUpperCase()} ({activeCart.items.length} ÜRÜN)
                 </span>
               </div>
-              <span className="font-mono text-[10.5px] font-semibold text-slate-300 tabular-nums">
+              <span className="font-mono text-[11px] font-semibold text-sky-200 tabular-nums">
                 {now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             </div>
 
-            {/* Table Column Labels */}
-            <div className="grid grid-cols-12 text-slate-400 font-bold text-[10px] uppercase tracking-wider py-1.5 px-2.5 flex-shrink-0 bg-[#040d1f] border-b border-[#112d5c]">
-              <div className="col-span-6 truncate">ÜRÜN ADI</div>
-              <div className="col-span-2 text-center">MİKTAR</div>
-              <div className="col-span-2 text-right">BİRİM FİYAT</div>
-              <div className="col-span-2 text-right pr-4">TUTAR</div>
+            {/* Table Column Labels (Explicit non-colliding widths) */}
+            <div className="grid grid-cols-[minmax(0,1fr)_56px_84px_108px] sm:grid-cols-[minmax(0,1fr)_64px_92px_116px] gap-2 text-sky-200/80 font-bold text-[10px] uppercase tracking-wider py-1.5 px-3 flex-shrink-0 bg-[#040d1f] border-b border-sky-400/35">
+              <div className="truncate">ÜRÜN ADI</div>
+              <div className="text-center">MİKTAR</div>
+              <div className="text-right">BİRİM FİYAT</div>
+              <div className="text-right pr-5">TUTAR</div>
             </div>
 
             {/* Midnight Navy Cart Rows */}
-            <div className="flex-1 overflow-y-auto divide-y divide-[#102952] bg-[#051024]">
+            <div className="flex-1 overflow-y-auto divide-y divide-sky-400/25 bg-[#051024]">
               {activeCart.items.map((item, idx) => {
                 const isSelected = selectedItemId === item.id;
                 return (
@@ -1956,16 +2041,16 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       isSelected ? 'bg-[#0c2652]' : 'hover:bg-[#081a38]'
                     }`}
                   >
-                    <div className="grid grid-cols-12 items-center px-2.5 py-2 text-xs text-slate-100 font-bold">
-                      <div className="col-span-6 min-w-0 pr-1.5 flex items-center gap-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_56px_84px_108px] sm:grid-cols-[minmax(0,1fr)_64px_92px_116px] gap-2 items-center px-3 py-2 text-xs text-slate-100 font-bold">
+                      <div className="min-w-0 flex items-center gap-2">
                         <span className="text-[10.5px] font-mono text-slate-400 tabular-nums w-4 flex-shrink-0">
                           {idx + 1}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate flex items-center gap-1">
+                          <div className="truncate flex items-center gap-1.5">
                             <span className="truncate text-slate-100">{item.name}</span>
                             {item.variantLabel && !item.name.includes(`[${item.variantLabel}]`) && (
-                              <span className="px-1 py-0.2 rounded bg-sky-950 border border-sky-500/40 text-sky-200 text-[9px] font-black flex-shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-sky-950 border border-sky-500/40 text-sky-200 text-[9px] font-black flex-shrink-0">
                                 {item.variantLabel}
                               </span>
                             )}
@@ -1977,15 +2062,15 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                           )}
                         </div>
                       </div>
-                      <div className="col-span-2 text-center font-mono text-slate-200 tabular-nums">
+                      <div className="text-center font-mono text-slate-200 tabular-nums whitespace-nowrap">
                         {item.unit === 'kg'
                           ? formatTR(item.quantity, 2)
                           : item.quantity}
                       </div>
-                      <div className="col-span-2 text-right font-mono text-slate-200 tabular-nums">
+                      <div className="text-right font-mono text-slate-200 tabular-nums whitespace-nowrap">
                         {formatTR(item.unitPrice)} TL
                       </div>
-                      <div className="col-span-2 text-right font-mono text-white tabular-nums flex items-center justify-end gap-1.5">
+                      <div className="text-right font-mono text-white tabular-nums flex items-center justify-end gap-1.5 whitespace-nowrap">
                         <span>{formatTR(item.total)} TL</span>
                         <button
                           type="button"
@@ -2069,31 +2154,70 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             </div>
           </div>
 
+          {/* Voice AI Auto-Checkout Bar (Placed below cart so the sales cart stays high and roomy) */}
+          <div className="flex items-stretch gap-1.5 bg-[#07142b] border border-sky-400/35 rounded-lg p-1 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleVoiceMic}
+              title={translate(lang, 'voice_ai_btn')}
+              className={`px-2.5 py-1 rounded-md font-extrabold text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0 transition-colors ${
+                isVoiceListening
+                  ? 'bg-red-600 text-white'
+                  : 'bg-[#0e2d63] hover:bg-[#14408a] border border-sky-500/40 text-sky-100'
+              }`}
+            >
+              {isVoiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-sky-300" />}
+              <span className="hidden sm:inline">{isVoiceListening ? 'Dinliyor...' : translate(lang, 'voice_ai_btn')}</span>
+            </button>
+            <input
+              type="text"
+              value={voiceCommand}
+              onChange={(e) => setVoiceCommand(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && voiceCommand.trim()) {
+                  e.preventDefault();
+                  handleRunVoiceCheckout();
+                }
+              }}
+              placeholder={translate(lang, 'voice_placeholder')}
+              className="flex-1 min-w-0 px-2.5 py-1 text-xs font-medium text-slate-100 placeholder-slate-400 bg-[#040e21] border border-[#184384] rounded-md focus:outline-none focus:border-sky-400"
+            />
+            <button
+              type="button"
+              disabled={isVoiceLoading || !voiceCommand.trim()}
+              onClick={() => handleRunVoiceCheckout()}
+              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer flex-shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isVoiceLoading ? '...' : translate(lang, 'voice_calc_btn')}</span>
+            </button>
+          </div>
+
           {/* BOTTOM-LEFT EMERALD SUMMARY BOX + SCALE / HELD CARTS STRIP */}
-          <div className="flex items-stretch justify-between gap-1.5 flex-shrink-0">
+          <div className="flex items-center justify-between gap-2 flex-shrink-0">
             <button
               type="button"
               onClick={() => setIsCashMovementOpen(true)}
-              title="Kasa Giriş / Çıkış ve Günlük Özet"
-              className="bg-[#031814] hover:bg-[#052620] text-emerald-300 border border-emerald-500/45 rounded-md px-3 py-1 text-center shadow cursor-pointer transition-colors min-w-[116px]"
+              title="Kasa Giriş / Çıkış ve Günlük Ciro Özeti"
+              className="bg-[#031814] hover:bg-[#052620] text-emerald-300 border border-emerald-500/45 rounded-lg px-3 py-1.5 text-center shadow cursor-pointer transition-colors min-w-[130px] flex-shrink-0"
             >
-              <div className="text-xs font-extrabold font-mono text-[#22c55e] tabular-nums leading-tight">
-                {formatTR(todaySummary.total, 1)} TL
+              <div className="text-[9px] font-black uppercase tracking-wider text-emerald-400/80 leading-none mb-0.5">
+                Bugün Ciro
               </div>
-              <div className="text-[10px] font-semibold text-slate-300 tabular-nums leading-tight">
+              <div className="text-xs font-extrabold font-mono text-[#22c55e] tabular-nums leading-tight">
+                {formatTR(todaySummary.total, 2)} TL
+              </div>
+              <div className="text-[9.5px] font-semibold text-slate-300 tabular-nums leading-tight">
                 {now.toLocaleDateString('tr-TR', {
                   day: '2-digit',
                   month: '2-digit',
                   year: 'numeric',
-                })}
-              </div>
-              <div className="text-[10px] font-semibold text-emerald-400/90 tabular-nums leading-tight">
-                {todaySummary.lastTime}
+                })} • {todaySummary.lastTime}
               </div>
             </button>
 
             {/* Compact Scale Controls, Held Cart Switcher & Customer Button */}
-            <div className="flex-1 flex flex-wrap items-center justify-end gap-1">
+            <div className="flex-1 flex flex-wrap items-center justify-end gap-1.5">
               {carts.length > 1 &&
                 carts.map((c, idx) => (
                   <button
@@ -2103,7 +2227,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       setActiveCartId(c.id);
                       setSelectedItemId(c.items[0]?.id || null);
                     }}
-                    className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-md text-[10.5px] font-bold border cursor-pointer whitespace-nowrap ${
                       c.id === activeCartId
                         ? 'bg-[#0284c7] text-white border-sky-400'
                         : 'bg-[#07142b] text-slate-200 border-[#163c78] hover:border-sky-400/60'
@@ -2122,7 +2246,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       audioService.clickKey();
                     }}
                     title="Terazi Darası Al (F9)"
-                    className="px-2 py-1 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10px] font-bold border border-[#1a4991] cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10.5px] font-bold border border-[#1a4991] cursor-pointer whitespace-nowrap"
                   >
                     DARA
                   </button>
@@ -2135,7 +2259,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                       audioService.clickKey();
                     }}
                     title="Terazi Sıfırla (F8)"
-                    className="px-2 py-1 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10px] font-bold border border-[#1a4991] cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-md bg-[#0a1e42] hover:bg-[#102d61] text-slate-100 text-[10.5px] font-bold border border-[#1a4991] cursor-pointer whitespace-nowrap"
                   >
                     SIFIR
                   </button>
@@ -2145,11 +2269,14 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
               {showCustomerDisplay && (
                 <button
                   type="button"
-                  onClick={() => setIsCustomerDisplayModalOpen(true)}
-                  title="Canlı Müşteri Ekranı Önizle"
-                  className="px-2 py-1 rounded-md bg-[#071836] hover:bg-[#0d2754] text-sky-300 text-[10px] font-bold border border-[#1a4991] cursor-pointer flex items-center gap-1"
+                  onClick={() => {
+                    setIsCustomerDisplayModalOpen(true);
+                    inspectCustomerScreenCapability().then(setDualScreenInfo).catch(() => {});
+                  }}
+                  title="Canlı Müşteri Ekranı & 2. Panel Kontrolü"
+                  className="px-2.5 py-1.5 rounded-md bg-[#071836] hover:bg-[#0d2754] text-sky-300 text-[10.5px] font-bold border border-[#1a4991] cursor-pointer flex items-center gap-1 whitespace-nowrap"
                 >
-                  <Monitor className="w-3 h-3" />
+                  <Monitor className="w-3.5 h-3.5" />
                   <span>EKRAN</span>
                 </button>
               )}
@@ -2158,9 +2285,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsCustomerSelectOpen(true)}
-                  className="px-2 py-1 rounded-md bg-[#07142b] hover:bg-[#0c2042] text-slate-100 text-[10px] font-bold border border-[#184384] cursor-pointer flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-md bg-[#07142b] hover:bg-[#0c2042] text-slate-100 text-[10.5px] font-bold border border-[#184384] cursor-pointer flex items-center gap-1 whitespace-nowrap"
                 >
-                  <UserCheck className="w-3 h-3 text-sky-400" />
+                  <UserCheck className="w-3.5 h-3.5 text-sky-400" />
                   <span>{selectedCustomer ? selectedCustomer.name.split(' ')[0] : 'CARİ'}</span>
                 </button>
               )}
@@ -2168,11 +2295,11 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
           </div>
 
           {/* BOTTOM 4 FULL-WIDTH ACTION BUTTONS */}
-          <div className="grid grid-cols-4 gap-1.5 flex-shrink-0">
+          <div className="grid grid-cols-4 gap-2 flex-shrink-0">
             <button
               type="button"
               onClick={handleQuickSaveSale}
-              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-sky-400/50 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-lg bg-gradient-to-b from-[#0284c7] to-[#0369a1] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-sky-400/50 shadow cursor-pointer truncate px-1.5"
             >
               {sectorUx.saveLabel}
             </button>
@@ -2180,7 +2307,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             <button
               type="button"
               onClick={handlePrintAction}
-              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#d97706] to-[#b45309] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-amber-400/45 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-lg bg-gradient-to-b from-[#d97706] to-[#b45309] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-amber-400/45 shadow cursor-pointer truncate px-1.5"
             >
               {sectorUx.printLabel}
             </button>
@@ -2188,7 +2315,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
             <button
               type="button"
               onClick={handleKickDrawer}
-              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#0f2e66] to-[#071836] hover:brightness-115 active:scale-[0.98] text-sky-100 font-extrabold text-[11px] sm:text-xs border border-[#1d509c] shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-lg bg-gradient-to-b from-[#0f2e66] to-[#071836] hover:brightness-115 active:scale-[0.98] text-sky-100 font-extrabold text-[11px] sm:text-xs border border-[#1d509c] shadow cursor-pointer truncate px-1.5"
             >
               KASA AÇ
             </button>
@@ -2204,7 +2331,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                 setPaymentInitialMethod(activePayMode);
                 setIsPaymentOpen(true);
               }}
-              className="py-2.5 sm:py-3 rounded-md bg-gradient-to-b from-[#10b981] to-[#047857] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-emerald-400/60 shadow cursor-pointer truncate px-1"
+              className="py-2.5 sm:py-3 rounded-lg bg-gradient-to-b from-[#10b981] to-[#047857] hover:brightness-115 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs border border-emerald-400/60 shadow cursor-pointer truncate px-1.5"
             >
               {sectorUx.payPrimaryLabel}
             </button>
@@ -2216,7 +2343,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
         {/* --------------------------------------------------------------- */}
         {!embedded && (
           <div
-            className={`flex-[54] min-w-0 gap-1 overflow-hidden h-full ${
+            className={`flex-[54] min-w-0 gap-2 overflow-hidden h-full ${
               mobileSection === 'register' ? 'hidden lg:flex' : 'flex'
             }`}
           >
@@ -2626,34 +2753,54 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
         </div>
       )}
 
-      {/* Live Customer Display Preview Modal (No window.open) */}
+      {/* Live Customer Display Preview & Second-Panel Control Modal */}
       {isCustomerDisplayModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-slate-900 border-2 border-slate-600 rounded-md shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-4 py-2.5 bg-slate-800 border-b border-slate-700 text-white flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-extrabold">
                 <Monitor className="w-4 h-4 text-emerald-400" />
-                <span>MÜŞTERİ EKRANI ÖNİZLEME</span>
+                <span>MÜŞTERİ EKRANI (OTOMATİK 2. PANEL)</span>
+                {dualScreenInfo?.presentationConnected && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-600/25 border border-emerald-400/50 text-emerald-300 text-[10px] font-bold">
+                    2. PANEL AKTİF
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
-                <span className="hidden sm:inline font-mono text-[10.5px] text-slate-300 bg-slate-950 px-2 py-1 rounded border border-slate-700">
-                  {typeof window !== 'undefined' ? `${window.location.origin}/customer-display` : '/customer-display'}
-                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    const url =
-                      typeof window !== 'undefined'
-                        ? `${window.location.origin}/customer-display`
-                        : '/customer-display';
-                    navigator.clipboard?.writeText(url).catch(() => {});
-                    showToast('Müşteri ekranı adresi panoya kopyalandı', 'ok');
+                  disabled={dualScreenBusy}
+                  onClick={async () => {
+                    setDualScreenBusy(true);
+                    try {
+                      const res = await launchCustomerScreenToSecondPanel({ forceIfSingle: false });
+                      showToast(res.message, res.ok ? 'ok' : 'err');
+                      const info = await inspectCustomerScreenCapability();
+                      setDualScreenInfo(info);
+                    } finally {
+                      setDualScreenBusy(false);
+                    }
                   }}
-                  className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Copy className="w-3 h-3" />
-                  <span>Bağlantıyı Kopyala</span>
+                  <Tv className="w-3 h-3" />
+                  <span>{dualScreenBusy ? 'Aktarılıyor...' : '2. Panele Yansıt'}</span>
                 </button>
+                {dualScreenInfo?.presentationConnected && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await stopCustomerScreenSecondPanel();
+                      const info = await inspectCustomerScreenCapability();
+                      setDualScreenInfo(info);
+                      showToast('İkinci panel müşteri ekranı kapatıldı', 'ok');
+                    }}
+                    className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[10.5px] font-bold cursor-pointer"
+                  >
+                    2. Paneli Kapat
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsCustomerDisplayModalOpen(false)}
@@ -2662,6 +2809,15 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+            <div className="px-4 py-2 bg-slate-950/90 border-b border-slate-800 text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
+              <span>
+                {dualScreenInfo?.isDesktop
+                  ? dualScreenInfo.isExtendedScreen
+                    ? 'Çift monitör algılandı: Masaüstü açılışında Müşteri Ekranı otomatik olarak 2. monitörde tam ekran açılır.'
+                    : 'Tek monitör bağlı: 2. monitör bağlandığında müşteri ekranı otomatik olarak 2. panele aktarılır.'
+                  : 'Çift monitörlü masaüstü kurulumunda Müşteri Ekranı açılışta otomatik olarak 2. panele tam ekran yansıtılır; tarayıcı modunda "2. Panele Yansıt" ile doğrudan harici ekrana aktarabilirsiniz.'}
+              </span>
             </div>
             <div className="p-3 overflow-y-auto">
               <CustomerDisplayScreen embedded />

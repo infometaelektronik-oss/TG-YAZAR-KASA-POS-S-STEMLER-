@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getActiveTenantId, getDb, runInTransaction } from '../db/connection.ts';
-import { sanitizeSafeFilename, validateImageMagicBytes, validateScraperSourceUrl } from './security.ts';
+import { safeFetchNoSsrf, sanitizeSafeFilename, validateImageMagicBytes, validateScraperSourceUrl } from './security.ts';
 
 export interface ProcessedImageResult {
   imageUrl: string;
@@ -72,7 +72,7 @@ export async function processAndStoreProductImage(options: {
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 6000);
-      const resp = await fetch(url, {
+      const resp = await safeFetchNoSsrf(url, {
         signal: ctrl.signal,
         headers: { 'User-Agent': 'TG-POS-SmartScraper/1.0' },
       });

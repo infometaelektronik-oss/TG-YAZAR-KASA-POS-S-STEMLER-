@@ -8,16 +8,25 @@ import {
   LogIn,
   RefreshCw,
   RotateCcw,
+  Server,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import { AuthUser, LicenseStatusSummary } from '../../types/pos';
 import {
+  clearApiBaseUrl,
+  getApiBaseUrl,
+  isNativeClient,
   loginWithLicense,
+  registerIsolatedTenant,
   registerWithLicense,
+  setApiBaseUrl,
   setAuthSession,
+  testServerConnection,
 } from '../../services/apiClient';
 import { restartPosApplication } from '../../services/appRecoveryService';
+import { APP_VERSION } from '../../shared/appVersion';
+import { TgAiAssistantOverlay } from '../assistant/TgAiAssistantOverlay';
 
 interface LicenseActivationGateProps {
   embedded?: boolean;
@@ -71,6 +80,36 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
   const [mfaStep, setMfaStep] = useState(false);
   const [totpCode, setTotpCode] = useState('');
 
+  // Central server URL configuration (for Android APK & remote Windows clients)
+  const nativeClient = isNativeClient();
+  const [showServerPanel, setShowServerPanel] = useState(() => nativeClient && !getApiBaseUrl());
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
+  const [serverBusy, setServerBusy] = useState(false);
+  const [serverMsg, setServerMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const handleSaveServerUrl = async () => {
+    setServerMsg(null);
+    setServerBusy(true);
+    try {
+      const cleaned = serverUrlInput.trim();
+      if (!cleaned) {
+        clearApiBaseUrl();
+        setServerUrlInput('');
+        setServerMsg({ text: 'Yerel sunucu moduna dönüldü.', ok: true });
+        return;
+      }
+      const res = await testServerConnection(cleaned);
+      setApiBaseUrl(res.url);
+      setServerUrlInput(res.url);
+      setServerMsg({ text: `Bağlantı başarılı (${res.latencyMs} ms). Sunucu kaydedildi.`, ok: true });
+      setErrorMsg(null);
+    } catch (err: any) {
+      setServerMsg({ text: err?.message || 'Sunucuya bağlanılamadı.', ok: false });
+    } finally {
+      setServerBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (licenseStatus?.boundUsername && !loginUsername) {
       setLoginUsername(licenseStatus.boundUsername);
@@ -118,6 +157,32 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
             ...payload,
             fullName: payload.fullName,
           });
+        } else if (
+          primaryErr?.status === 409 &&
+          String(primaryErr?.message || '').toLocaleLowerCase('tr-TR').includes('ana işletme kurulumu')
+        ) {
+          const tenantRes = await registerIsolatedTenant({
+            businessName: payload.businessName || payload.fullName || payload.username,
+            primarySector: 'market',
+            adminUsername: payload.username,
+            adminFullName: payload.fullName,
+            password: payload.password,
+            licenseKey: payload.licenseKey,
+          });
+          res = {
+            token: tenantRes.token,
+            user: tenantRes.user,
+            license: (tenantRes as any).license || {
+              licensed: true,
+              requiresRegistration: false,
+              status: 'active',
+              keyHint: tenantRes.licenseKey,
+              boundUsername: tenantRes.user.username,
+              boundBusinessId: tenantRes.tenantId,
+              availablePoolCount: 0,
+              activeLicensesCount: 1,
+            },
+          };
         } else {
           throw primaryErr;
         }
@@ -181,9 +246,9 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
       data-testid="license-activation-gate"
       className={`${
         embedded ? 'h-full w-full' : 'h-screen w-screen'
-      } bg-[#020714] text-slate-100 flex justify-center p-4 sm:p-6 overflow-y-auto select-none`}
+      } bg-[#020714] text-slate-100 flex justify-center p-4 sm:p-6 lg:pl-[292px] overflow-y-auto select-none`}
     >
-      <div className="my-auto w-full max-w-4xl bg-[#0b1325] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <div className="relative z-20 my-auto w-full max-w-4xl bg-[#0b1325] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Brand & License Lock Panel */}
         <div className="lg:col-span-5 bg-[#060c1a] border-b lg:border-b-0 lg:border-r border-slate-800 p-6 flex flex-col justify-between gap-5">
           <div className="flex items-center gap-3">
@@ -199,7 +264,7 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
                 Lisans Korumalı Erişim
               </div>
               <div className="text-base font-extrabold text-white tracking-tight">
-                TG YAZAR KASA POS v7
+                TG POS YAZAR KASA v {APP_VERSION}
               </div>
             </div>
           </div>
@@ -330,9 +395,59 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
                 }`}
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>Lisanslı Giriş Yap</span>
+                <span>Müşteri Girişi</span>
               </button>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setShowServerPanel((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-slate-300 hover:text-sky-300 font-bold cursor-pointer"
+              >
+                <Server className="w-3.5 h-3.5 text-sky-400" />
+                <span>
+                  Sunucu Bağlantısı:{' '}
+                  <span className="font-mono text-sky-300">
+                    {getApiBaseUrl() || (nativeClient ? 'Ayarlanmadı!' : 'Yerel Sunucu')}
+                  </span>
+                </span>
+              </button>
+              {nativeClient && !getApiBaseUrl() && (
+                <span className="text-amber-300 font-bold">Android için sunucu adresi girin</span>
+              )}
+            </div>
+
+            {showServerPanel && (
+              <div className="p-3 rounded-md bg-slate-900/95 border border-sky-700/70 space-y-2 text-[11px]">
+                <div className="font-bold text-sky-200 flex items-center gap-1.5">
+                  <Server className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Merkezi Lisans Sunucu Adresi (Android / Windows)</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={serverUrlInput}
+                    onChange={(e) => setServerUrlInput(e.target.value)}
+                    placeholder="https://sunucu-adresiniz.com veya http://192.168.1.10:3000"
+                    className="flex-1 py-1.5 px-2.5 rounded border border-slate-700 bg-slate-950 text-white font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveServerUrl}
+                    disabled={serverBusy}
+                    className="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-extrabold whitespace-nowrap cursor-pointer"
+                  >
+                    {serverBusy ? 'Test Ediliyor...' : 'Test Et ve Kaydet'}
+                  </button>
+                </div>
+                {serverMsg && (
+                  <div className={serverMsg.ok ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'}>
+                    {serverMsg.text}
+                  </div>
+                )}
+              </div>
+            )}
 
             {errorMsg && (
               <div
@@ -508,14 +623,14 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
                     <div>
                       <label className="block font-bold text-slate-300 mb-1 flex items-center gap-1">
                         <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                        <span>İşletme / Kiracı Kodu (Opsiyonel)</span>
+                        <span>İşletme Adı (Opsiyonel)</span>
                       </label>
                       <input
                         type="text"
                         value={loginTenantId}
                         onChange={(e) => setLoginTenantId(e.target.value)}
-                        placeholder="Varsayılan mağaza için boş bırakın"
-                        className="w-full py-1.5 px-3 rounded border border-slate-700 bg-slate-900 text-white font-mono text-[11px]"
+                        placeholder="Örn: Yılmaz Market (boş bırakabilirsiniz)"
+                        className="w-full py-1.5 px-3 rounded border border-slate-700 bg-slate-900 text-white text-[11px]"
                       />
                     </div>
 
@@ -622,6 +737,13 @@ export const LicenseActivationGate: React.FC<LicenseActivationGateProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Pre-login TG AI Customer Helper (zero business data exposure before auth) */}
+      <TgAiAssistantOverlay
+        activeContext="auth_gate"
+        mode="auth_helper"
+        isFirstRegister={tab === 'register'}
+      />
     </div>
   );
 };

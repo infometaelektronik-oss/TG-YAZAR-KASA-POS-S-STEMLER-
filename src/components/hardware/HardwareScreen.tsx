@@ -43,6 +43,12 @@ import { parseScaleData } from '../../services/scaleProtocolParser';
 import { PosHeaderBar } from '../layout/PosHeaderBar';
 import { CustomerDisplayScreen } from '../pos/CustomerDisplayScreen';
 import {
+  inspectCustomerScreenCapability,
+  launchCustomerScreenToSecondPanel,
+  stopCustomerScreenSecondPanel,
+  type WebDualScreenInfo,
+} from '../../services/customerDisplayBridge';
+import {
   Scale,
   Cpu,
   Printer,
@@ -69,10 +75,11 @@ import {
   Layers,
   Sparkles,
   KeyRound,
-  Copy,
+  Monitor,
   Bluetooth,
 } from 'lucide-react';
 import { ScaleProgrammingPanel } from './ScaleProgrammingPanel';
+import { UsbDisplayAndIniPanel } from './UsbDisplayAndIniPanel';
 
 interface HardwareScreenProps {
   embedded?: boolean;
@@ -111,6 +118,12 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
     ...storageService.getPrinterConfig(),
   }));
   const [okcConfig, setOkcConfig] = useState<OkcConfig>(() => hardwareManager.getOkcConfig());
+  const [dualScreenInfo, setDualScreenInfo] = useState<WebDualScreenInfo | null>(null);
+  const [dualScreenBusy, setDualScreenBusy] = useState(false);
+
+  useEffect(() => {
+    inspectCustomerScreenCapability().then(setDualScreenInfo).catch(() => {});
+  }, []);
 
   // Auto-Discovery, Driver Registry & Universal Catalog state
   const [installedDevices, setInstalledDevices] = useState<InstalledHardwareDevice[]>([]);
@@ -118,7 +131,13 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
   const [extraBrowserDevices, setExtraBrowserDevices] = useState<BrowserDeviceDescriptor[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [isAiSettingUp, setIsAiSettingUp] = useState(false);
-  const [aiSetupSummary, setAiSetupSummary] = useState<{ engine: string; text: string; installedCount: number } | null>(null);
+  const [includeSectorTemplates, setIncludeSectorTemplates] = useState(false);
+  const [aiSetupSummary, setAiSetupSummary] = useState<{
+    engine: string;
+    text: string;
+    installedCount: number;
+    warning?: string;
+  } | null>(null);
   const [isInstallingId, setIsInstallingId] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [lanScanIps, setLanScanIps] = useState<string>('192.168.1.150, 192.168.1.100, 192.168.1.50');
@@ -361,7 +380,7 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
       const res = await hardwareManager.aiAutoScanAndSetup({
         lanTargets: lanTargets.slice(0, 24),
         extraBrowserDevices,
-        includeSectorBaselineIfEmpty: true,
+        includeSectorBaselineIfEmpty: includeSectorTemplates,
       });
 
       setScanResult({
@@ -378,11 +397,19 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
       setOkcConfig(hardwareManager.getOkcConfig());
       setPrinterConfig((prev) => ({ ...prev, ...storageService.getPrinterConfig() }));
       setAiSetupSummary({
-        engine: res.aiEngineUsed === 'gemini' ? 'TG Gemini AI' : 'TG Akıllı Sektör Motoru',
+        engine:
+          res.aiEngineUsed === 'gemini'
+            ? `TG Gemini AI${res.aiModelUsed ? ` (${res.aiModelUsed})` : ''}`
+            : 'TG Donanım Eşleştirici',
         text: res.summary,
         installedCount: res.installedCount,
+        warning: res.aiWarning,
       });
-      showToast(`AI Tarama Tamamlandı: ${res.installedCount} sürücü kuruldu`);
+      showToast(
+        res.installedCount > 0
+          ? `Tarama Tamamlandı: ${res.installedCount} sürücü kuruldu`
+          : 'Tarama tamamlandı: Otomatik kurulacak doğrulanmış cihaz bulunamadı'
+      );
     } catch (err: any) {
       setScanError(err?.message || 'AI otomatik donanım kurulumu başarısız oldu.');
     } finally {
@@ -955,17 +982,36 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
               </div>
             )}
 
+            <label className="flex items-center gap-2 text-[11px] text-slate-700 font-semibold cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeSectorTemplates}
+                onChange={(e) => setIncludeSectorTemplates(e.target.checked)}
+                className="accent-cyan-700 cursor-pointer"
+              />
+              <span>Bağlı fiziksel cihaz bulunamazsa sektör sürücü şablonlarını (hazır bekleme profili) yükle</span>
+            </label>
+
             {aiSetupSummary && (
               <div
                 data-testid="ai-hardware-summary-banner"
-                className="p-2.5 rounded-sm bg-cyan-50 border border-cyan-500 text-cyan-950 text-[11px] flex items-start gap-2"
+                className={`p-2.5 rounded-sm border text-[11px] flex items-start gap-2 ${
+                  aiSetupSummary.warning
+                    ? 'bg-amber-50 border-amber-500 text-amber-950'
+                    : 'bg-cyan-50 border-cyan-500 text-cyan-950'
+                }`}
               >
-                <Sparkles className="w-4 h-4 text-cyan-700 flex-shrink-0 mt-0.5" />
+                <Sparkles className={`w-4 h-4 flex-shrink-0 mt-0.5 ${aiSetupSummary.warning ? 'text-amber-700' : 'text-cyan-700'}`} />
                 <div>
                   <div className="font-black uppercase">
                     {aiSetupSummary.engine} • {aiSetupSummary.installedCount} Sürücü Aktifleştirildi
                   </div>
                   <div className="text-slate-800 mt-0.5">{aiSetupSummary.text}</div>
+                  {aiSetupSummary.warning && (
+                    <div className="text-amber-900 font-bold mt-1">
+                      Not: {aiSetupSummary.warning}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1021,7 +1067,11 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
 
                 {scanResult.candidates.length === 0 ? (
                   <p className="text-[11px] text-slate-700">
-                    Bağlı fiziksel COM/USB/LAN donanım portu tespit edilemedi. Cihazı kabloyla bağladıysanız yukarıdan <strong>USB Yetkilendir</strong> veya <strong>HID Okuyucu Seç</strong> ile tarayıcıya izin verin ya da aşağıdaki katalogdan marka/model profilini tek tıkla kurun.
+                    Bağlı fiziksel COM/USB/LAN donanım portu tespit edilemedi.
+                    {scanResult.hostPortsCount === 0 && (
+                      <> Tarayıcı/bulut önizleme modunda sunucu kendi boş portlarını görür; kendi bilgisayarınızdaki cihazları tanıtmak için yukarıdan <strong>USB Yetkilendir</strong> veya <strong>HID Okuyucu Seç</strong> ile tarayıcıya izin verin (tam otomatik yerel port taraması Masaüstü Electron sürümünde çalışır).</>
+                    )}{' '}
+                    Dilerseniz aşağıdaki katalogdan gerçek marka/modelinizi manuel seçip kurabilirsiniz.
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -2186,37 +2236,135 @@ export const HardwareScreen: React.FC<HardwareScreenProps> = ({
             </div>
           </div>
 
-          {/* Card 4: Customer Pole Display & Live Second Screen */}
+          {/* Card 4: Customer Pole Display & Automatic Second Screen */}
           <div className="bg-white rounded-sm border border-slate-400 shadow-sm overflow-hidden flex flex-col">
-            <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white px-3 py-2 flex items-center justify-between border-b border-blue-950 gap-2">
+            <div className="bg-gradient-to-b from-[#0b238c] to-[#040e47] text-white px-3 py-2 flex items-center justify-between border-b border-blue-950 gap-2 flex-wrap">
               <h2 className="text-xs font-extrabold flex items-center gap-1.5">
                 <Tv className="w-4 h-4" />
-                <span>MÜŞTERİ EKRANI (CANLI 2. EKRAN &amp; VFD)</span>
+                <span>MÜŞTERİ EKRANI (OTOMATİK 2. PANEL &amp; VFD)</span>
               </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  const url =
-                    typeof window !== 'undefined'
-                      ? `${window.location.origin}/customer-display`
-                      : '/customer-display';
-                  navigator.clipboard?.writeText(url).catch(() => {});
-                  showToast('Müşteri ekranı URL kopyalandı');
-                }}
-                className="text-[10px] bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-0.5 rounded-sm font-mono font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Copy className="w-3 h-3" />
-                <span>/customer-display Kopyala</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={dualScreenBusy}
+                  onClick={async () => {
+                    setDualScreenBusy(true);
+                    try {
+                      const res = await launchCustomerScreenToSecondPanel({ forceIfSingle: false });
+                      showToast(res.message);
+                      const info = await inspectCustomerScreenCapability();
+                      setDualScreenInfo(info);
+                    } finally {
+                      setDualScreenBusy(false);
+                    }
+                  }}
+                  className="text-[10px] bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-2.5 py-0.5 rounded-sm font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Monitor className="w-3 h-3" />
+                  <span>{dualScreenBusy ? 'Açılıyor...' : '2. Panele Yansıt'}</span>
+                </button>
+                {dualScreenInfo?.presentationConnected && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await stopCustomerScreenSecondPanel();
+                      const info = await inspectCustomerScreenCapability();
+                      setDualScreenInfo(info);
+                      showToast('İkinci panel müşteri ekranı kapatıldı');
+                    }}
+                    className="text-[10px] bg-slate-700 hover:bg-slate-600 text-white px-2 py-0.5 rounded-sm font-bold cursor-pointer"
+                  >
+                    Kapat
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="p-3 space-y-2.5 flex-1">
+              {dualScreenInfo?.isDesktop && dualScreenInfo.desktopStatus && (
+                <div className="bg-blue-50/80 border border-blue-200 rounded-sm p-2.5 space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dualScreenInfo.desktopStatus.autoOpen}
+                        onChange={async (e) => {
+                          if (!window.tgDesktop?.setCustomerDisplayConfig) return;
+                          const updated = await window.tgDesktop.setCustomerDisplayConfig({
+                            autoOpen: e.target.checked,
+                          });
+                          setDualScreenInfo((prev) =>
+                            prev ? { ...prev, desktopStatus: updated, presentationConnected: updated.active } : prev
+                          );
+                          showToast(
+                            e.target.checked
+                              ? 'Müşteri ekranı program açılışında 2. panele otomatik yansıtılacak'
+                              : 'Otomatik 2. panel açılışı kapatıldı'
+                          );
+                        }}
+                      />
+                      <span>Program açılışında 2. panele otomatik yansıt</span>
+                    </label>
+                    <span
+                      className={`px-2 py-0.5 rounded-sm font-mono font-bold text-[10px] ${
+                        dualScreenInfo.desktopStatus.active
+                          ? 'bg-emerald-600 text-white'
+                          : dualScreenInfo.desktopStatus.secondaryCount > 0
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-slate-600 text-white'
+                      }`}
+                    >
+                      {dualScreenInfo.desktopStatus.active
+                        ? '2. PANEL AKTİF'
+                        : dualScreenInfo.desktopStatus.secondaryCount > 0
+                        ? '2. EKRAN HAZIR'
+                        : 'TEK EKRAN'}
+                    </span>
+                  </div>
+
+                  {dualScreenInfo.desktopStatus.displays.length > 1 && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-700 whitespace-nowrap">Hedef Monitör:</span>
+                      <select
+                        value={dualScreenInfo.desktopStatus.preferredDisplayId ?? ''}
+                        onChange={async (e) => {
+                          if (!window.tgDesktop?.setCustomerDisplayConfig) return;
+                          const val = e.target.value ? Number(e.target.value) : null;
+                          const updated = await window.tgDesktop.setCustomerDisplayConfig({
+                            preferredDisplayId: val,
+                          });
+                          setDualScreenInfo((prev) =>
+                            prev ? { ...prev, desktopStatus: updated, presentationConnected: updated.active } : prev
+                          );
+                        }}
+                        className="flex-1 bg-white border border-slate-300 rounded-sm px-2 py-1 text-[11px] font-semibold"
+                      >
+                        <option value="">Otomatik (İkincil Monitör)</option>
+                        {dualScreenInfo.desktopStatus.displays
+                          .filter((d) => !d.isMainWindowDisplay)
+                          .map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.label}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <CustomerDisplayScreen embedded />
 
+              <UsbDisplayAndIniPanel
+                installedDevices={installedDevices}
+                onRefreshHardware={refreshServerHardware}
+                onToast={showToast}
+              />
+
               <div className="bg-slate-50 border border-slate-300 rounded-sm p-2.5 text-[11px] text-slate-700 space-y-1 font-medium">
-                <p>• Satış ekranında okutulan her ürün ve toplam anlık olarak bu müşteri ekranına yansır.</p>
-                <p>• Çift monitörlü kasalarda ikinci ekranda <span className="font-mono font-bold">/customer-display</span> yolunu açarak tam ekran çalıştırabilirsiniz.</p>
-                <p>• RS-232 / USB VFD pole ekran köprüleriyle de uyumludur.</p>
+                <p>• Satış ekranında okutulan her ürün ve toplam anlık olarak müşteri ekranına yansır.</p>
+                <p>• Çift monitörlü kasalarda program açıldığında ikinci panel otomatik algılanır ve tam ekran müşteri ekranı doğrudan 2. monitöre atılır.</p>
+                <p>• MusteriEkran.ini sütun ayarları ve USB 2. ekran sürücü profilleri (DisplayLink, FL2000, SMI, MS912x, MCT) yukarıdan yönetilir.</p>
               </div>
             </div>
           </div>

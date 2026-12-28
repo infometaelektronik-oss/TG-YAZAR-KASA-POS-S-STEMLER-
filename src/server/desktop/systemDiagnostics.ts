@@ -133,7 +133,16 @@ function readLinuxOsRelease(): { name?: string; version?: string; id?: string } 
   }
 }
 
-function checkLinuxLibraries(): {
+function checkLdconfigLibrary(libToken: string): boolean {
+  try {
+    const out = execFileSync('ldconfig', ['-p'], { timeout: 1200, encoding: 'utf8' });
+    return out.includes(libToken);
+  } catch {
+    return false;
+  }
+}
+
+function checkLinuxLibraries(options?: { hasGuiDisplay?: boolean }): {
   glibcVersion?: string;
   fuseAvailable?: boolean;
   gtk3Available?: boolean;
@@ -154,32 +163,56 @@ function checkLinuxLibraries(): {
     // non-glibc or unavailable
   }
 
+  const hasGuiDisplay =
+    typeof options?.hasGuiDisplay === 'boolean'
+      ? options.hasGuiDisplay
+      : Boolean(
+          process.env.DISPLAY ||
+            process.env.WAYLAND_DISPLAY ||
+            (process.versions as Record<string, string | undefined>)?.electron
+        );
+
   const fuseAvailable =
     fs.existsSync('/dev/fuse') ||
     fs.existsSync('/usr/lib/x86_64-linux-gnu/libfuse.so.2') ||
     fs.existsSync('/usr/lib/aarch64-linux-gnu/libfuse.so.2') ||
-    fs.existsSync('/usr/lib/libfuse.so.2');
+    fs.existsSync('/usr/lib/libfuse.so.2') ||
+    checkLdconfigLibrary('libfuse.so.2');
 
   const gtk3Available =
     fs.existsSync('/usr/lib/x86_64-linux-gnu/libgtk-3.so.0') ||
     fs.existsSync('/usr/lib/aarch64-linux-gnu/libgtk-3.so.0') ||
     fs.existsSync('/usr/lib/libgtk-3.so.0') ||
-    fs.existsSync('/usr/lib64/libgtk-3.so.0');
+    fs.existsSync('/usr/lib64/libgtk-3.so.0') ||
+    checkLdconfigLibrary('libgtk-3.so.0');
 
   const nssAvailable =
     fs.existsSync('/usr/lib/x86_64-linux-gnu/libnss3.so') ||
     fs.existsSync('/usr/lib/aarch64-linux-gnu/libnss3.so') ||
     fs.existsSync('/usr/lib/libnss3.so') ||
-    fs.existsSync('/usr/lib64/libnss3.so');
+    fs.existsSync('/usr/lib64/libnss3.so') ||
+    checkLdconfigLibrary('libnss3.so');
 
   if (!fuseAvailable) {
     warnings.push('AppImage çalıştırmak için libfuse2 eksik olabilir; bunun yerine .deb/.rpm veya Taşınabilir Kiosk paketi önerilir.');
   }
   if (!gtk3Available) {
-    missing.push('libgtk-3-0 (Masaüstü pencere motoru için gerekli)');
+    if (hasGuiDisplay) {
+      missing.push('libgtk-3-0 (Masaüstü pencere motoru için gerekli)');
+    } else {
+      warnings.push(
+        'Başsız (web/sunucu) Linux ortamı algılandı: libgtk-3-0 bu modda gerekmez; yalnızca yerel masaüstü Electron penceresi açılacaksa kurulmalıdır.'
+      );
+    }
   }
   if (!nssAvailable) {
-    missing.push('libnss3 (Güvenlik/sertifika modülü için gerekli)');
+    if (hasGuiDisplay) {
+      missing.push('libnss3 (Güvenlik/sertifika modülü için gerekli)');
+    } else {
+      warnings.push(
+        'Başsız (web/sunucu) Linux ortamında libnss3 bulunamadı; yalnızca yerel masaüstü Electron sürümü için gereklidir.'
+      );
+    }
   }
 
   return {
@@ -261,7 +294,7 @@ export function evaluatePackageCompatibility(
   if (actualPlatform === 'win32' && host?.isWindowsLegacy && packageMeta.runtime === 'modern_electron') {
     return {
       compatible: false,
-      reason: 'Windows 7/8/8.1 için Electron 35 desteklenmez; Windows Legacy (Electron 22) veya Taşınabilir Kiosk kurulmalıdır.',
+      reason: 'Windows 7/8/8.1 için Electron 45 desteklenmez; Windows Legacy (Electron 22) veya Taşınabilir Kiosk kurulmalıdır.',
     };
   }
   if (
@@ -282,7 +315,16 @@ export function evaluatePackageCompatibility(
 
 export async function diagnoseSystemCompatibility(
   hint?: SystemTelemetryHint,
-  options?: { skipHardwareProbe?: boolean; overrideHost?: { platform?: string; release?: string; arch?: string; totalMemBytes?: number } }
+  options?: {
+    skipHardwareProbe?: boolean;
+    overrideHost?: {
+      platform?: string;
+      release?: string;
+      arch?: string;
+      totalMemBytes?: number;
+      hasGuiDisplay?: boolean;
+    };
+  }
 ): Promise<SystemCompatibilityReport> {
   const platform = options?.overrideHost?.platform || process.platform;
   const release = options?.overrideHost?.release || os.release();
@@ -355,6 +397,8 @@ export async function diagnoseSystemCompatibility(
   const libraries =
     platform === 'linux' && !options?.overrideHost
       ? checkLinuxLibraries()
+      : platform === 'linux' && typeof options?.overrideHost?.hasGuiDisplay === 'boolean'
+      ? checkLinuxLibraries({ hasGuiDisplay: options.overrideHost.hasGuiDisplay })
       : {
           missingDependencies: [] as string[],
           warnings: [] as string[],
@@ -387,7 +431,7 @@ export async function diagnoseSystemCompatibility(
           ? 'TG-POS-Legacy-Windows7-x86.exe'
           : 'TG-POS-Legacy-Windows7-x64.exe';
       secondaryPackageFilename = `TG-POS-Portable-Kiosk-Windows-${normalizedArch}.zip`;
-      unsupportedFeatures.push('Windows 7 üzerinde modern Electron 35 ve donanım WebGL hızlandırma kapalı çalıştırılır (2D kanvas güvenli mod aktif).');
+      unsupportedFeatures.push('Windows 7 üzerinde modern Electron 45 ve donanım WebGL hızlandırma kapalı çalıştırılır (2D kanvas güvenli mod aktif).');
     } else if (lowMemoryProfile) {
       strategy = 'plan_c_portable_kiosk';
       strategyLabel = 'Plan C: Düşük RAM Taşınabilir Kiosk Modu';

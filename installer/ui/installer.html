@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' file: data:;" />
+    <title>TG POS Yazar Kasa Kurulum Sihirbazı</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        background: #020714;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        overflow: hidden;
+        user-select: none;
+      }
+      .shell {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        grid-template-columns: 248px 1fr;
+      }
+      .sidebar {
+        background: linear-gradient(180deg, #060f24 0%, #030917 100%);
+        border-right: 1px solid #1e293b;
+        padding: 22px 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand img { width: 38px; height: 38px; object-fit: contain; border-radius: 6px; }
+      .brand-title { font-size: 13px; font-weight: 800; color: #fff; line-height: 1.2; }
+      .brand-ver { font-size: 11px; font-family: ui-monospace, monospace; color: #34d399; font-weight: 700; }
+
+      .steps { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+      .step-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #64748b;
+        border: 1px solid transparent;
+      }
+      .step-item.active {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(16, 185, 129, 0.45);
+        color: #ecfdf5;
+        font-weight: 700;
+      }
+      .step-item.done { color: #34d399; }
+      .step-num {
+        width: 22px; height: 22px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 11px; font-weight: 800;
+        background: #0f172a; border: 1px solid #334155;
+      }
+      .step-item.active .step-num { background: #10b981; color: #022c22; border-color: #34d399; }
+      .step-item.done .step-num { background: #064e3b; color: #34d399; border-color: #10b981; }
+
+      .pub-foot {
+        font-size: 11px;
+        color: #64748b;
+        border-top: 1px solid #1e293b;
+        padding-top: 12px;
+        line-height: 1.5;
+      }
+
+      .main {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 26px 28px;
+        background: radial-gradient(circle at 85% 15%, rgba(16, 185, 129, 0.08), transparent 45%), #091122;
+      }
+      .content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+      .eyebrow {
+        font-size: 11px; font-family: ui-monospace, monospace;
+        text-transform: uppercase; letter-spacing: 0.14em;
+        color: #38bdf8; font-weight: 700; margin-bottom: 6px;
+      }
+      h1 { font-size: 22px; font-weight: 800; color: #fff; margin-bottom: 10px; }
+      p { font-size: 13px; color: #cbd5e1; line-height: 1.55; margin-bottom: 12px; }
+
+      .hero-card {
+        margin-top: 6px;
+        background: #060c1a;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        padding: 18px;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+      .hero-card img { width: 92px; height: 92px; object-fit: contain; }
+      .eula-box {
+        flex: 1;
+        background: #050a16;
+        border: 1px solid #1e293b;
+        border-radius: 6px;
+        padding: 14px;
+        font-size: 12px;
+        color: #cbd5e1;
+        overflow-y: auto;
+        line-height: 1.6;
+        margin-bottom: 12px;
+      }
+      .check-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #e2e8f0;
+        cursor: pointer;
+        margin-top: 6px;
+      }
+      .path-row {
+        display: flex;
+        gap: 8px;
+        margin: 10px 0 14px;
+      }
+      .path-row input {
+        flex: 1;
+        padding: 10px 12px;
+        background: #040914;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        color: #f8fafc;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+      }
+      .slide-stage {
+        flex: 1;
+        background: #050b18;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        margin-bottom: 14px;
+        min-height: 0;
+      }
+      .slide-media {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #020714;
+        border: 1px dashed #334155;
+        border-radius: 6px;
+        overflow: hidden;
+        min-height: 190px;
+      }
+      .slide-media img {
+        max-width: 100%;
+        max-height: 220px;
+        object-fit: contain;
+      }
+      .slide-empty-note {
+        text-align: center;
+        padding: 18px;
+        font-size: 12px;
+        color: #64748b;
+      }
+      .slide-meta {
+        margin-top: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .slide-dots { display: flex; gap: 6px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: #334155; }
+      .dot.active { background: #10b981; width: 20px; }
+
+      .progress-wrap {
+        width: 100%;
+        height: 10px;
+        background: #0f172a;
+        border: 1px solid #1e293b;
+        border-radius: 999px;
+        overflow: hidden;
+        margin-bottom: 6px;
+      }
+      .progress-bar {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #0284c7, #10b981);
+        transition: width 0.25s ease;
+      }
+      .progress-label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: #94a3b8;
+        font-family: ui-monospace, monospace;
+      }
+      .err-box {
+        background: rgba(127, 29, 29, 0.35);
+        border: 1px solid #ef4444;
+        border-radius: 6px;
+        padding: 12px;
+        color: #fecaca;
+        font-size: 12.5px;
+        margin-top: 10px;
+      }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-top: 1px solid #1e293b;
+        padding-top: 14px;
+        margin-top: 10px;
+      }
+      .btn-group { display: flex; gap: 8px; }
+      button {
+        padding: 9px 18px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .btn-primary { background: #10b981; color: #022c22; }
+      .btn-primary:hover:not(:disabled) { background: #34d399; }
+      .btn-secondary { background: #1e293b; color: #e2e8f0; border-color: #334155; }
+      .btn-secondary:hover:not(:disabled) { background: #334155; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">
+            <img src="../../public/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png" alt="TG POS Logo" />
+            <div>
+              <div class="brand-title">TG POS Yazar Kasa</div>
+              <div class="brand-ver" id="sideVersion">Sürüm 1.0.0</div>
+            </div>
+          </div>
+          <div class="steps">
+            <div class="step-item active" data-step="0"><span class="step-num">1</span><span>Hoş Geldiniz</span></div>
+            <div class="step-item" data-step="1"><span class="step-num">2</span><span>Lisans Sözleşmesi</span></div>
+            <div class="step-item" data-step="2"><span class="step-num">3</span><span>Kurulum Klasörü</span></div>
+            <div class="step-item" data-step="3"><span class="step-num">4</span><span>Kurulum</span></div>
+            <div class="step-item" data-step="4"><span class="step-num">5</span><span>Tamamlandı</span></div>
+          </div>
+        </div>
+        <div class="pub-foot">
+          Yayıncı: <strong style="color:#cbd5e1">TG Bilişim</strong><br />
+          Yerel SQLite • Çevrimdışı Hazır
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- STEP 0: WELCOME -->
+        <section class="content" id="step0">
+          <div class="eyebrow">TG POS Kurulum Sihirbazı</div>
+          <h1>TG POS Yazar Kasa Kurulumuna Hoş Geldiniz</h1>
+          <p>
+            Bu sihirbaz, TG POS Yazar Kasa masaüstü uygulamasını bilgisayarınıza temiz biçimde kurar. Önceki sürüm kurulumu varsa müşteri ve satış veritabanınız yedeklenip korunarak uygulama dosyaları yenilenir.
+          </p>
+          <div class="hero-card">
+            <img src="../../public/assets/aistudio/tg-logo-seffaf_8af6fcf2.png" alt="TG POS" />
+            <div style="font-size: 12.5px; color: #cbd5e1; line-height: 1.6;">
+              <div><strong style="color:#fff">Ürün:</strong> <span id="heroProduct">TG POS Yazar Kasa</span></div>
+              <div><strong style="color:#fff">Sürüm:</strong> <span id="heroVersion">1.0.0</span></div>
+              <div><strong style="color:#fff">Yayıncı:</strong> <span id="heroPublisher">TG Bilişim</span></div>
+              <div><strong style="color:#34d399">Veri Koruması:</strong> Tüm müşteri ve satış kayıtları AppData içinde güvende tutulur.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 1: EULA -->
+        <section class="content hidden" id="step1">
+          <div class="eyebrow">Adım 2 / 5</div>
+          <h1>Son Kullanıcı Lisans Sözleşmesi</h1>
+          <div class="eula-box">
+            <strong>TG Bilişim — TG POS Yazar Kasa Yazılım Lisans Koşulları</strong><br /><br />
+            1. Bu yazılım TG Bilişim tarafından ticari satış ve yazar kasa süreçleri için sağlanmaktadır.<br />
+            2. Müşteri, ürün ve satış kayıtları yalnızca kullanıcının kendi bilgisayarındaki yerel SQLite veritabanında tutulur.<br />
+            3. Güncelleme veya yeniden kurulum sırasında mevcut müşteri verilerinizin üzerine izinsiz yazılmaz; kurulum öncesinde otomatik güvenlik yedeği oluşturulur.<br />
+            4. Yazılım lisans anahtarı ile etkinleştirilir ve yetkisiz kopyalama/dağıtım yapılamaz.
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="acceptEula" />
+            <span>Lisans sözleşmesi koşullarını okudum ve kabul ediyorum.</span>
+          </label>
+        </section>
+
+        <!-- STEP 2: INSTALL DIR -->
+        <section class="content hidden" id="step2">
+          <div class="eyebrow">Adım 3 / 5</div>
+          <h1>Kurulum Klasörü ve Kısayollar</h1>
+          <p>
+            Yönetici parolası gerektirmeyen hızlı kurulum için varsayılan olarak kullanıcının yerel uygulama klasörü önerilir.
+          </p>
+          <div class="path-row">
+            <input type="text" id="installDirInput" />
+            <button type="button" class="btn-secondary" id="browseBtn">Gözat...</button>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="chkDesktop" checked />
+            <span>Masaüstünde kısayol oluştur</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkStartMenu" checked />
+            <span>Başlat Menüsünde program ve kaldırma kısayolu oluştur</span>
+          </label>
+        </section>
+
+        <!-- STEP 3: INSTALLING + SLIDES -->
+        <section class="content hidden" id="step3">
+          <div class="eyebrow">Kuruluyor</div>
+          <h1 style="font-size: 19px;">TG POS Yazar Kasa Kuruluyor...</h1>
+          <div class="slide-stage">
+            <div class="slide-media" id="slideMediaBox"></div>
+            <div class="slide-meta">
+              <div>
+                <div style="font-size: 13px; font-weight: 800; color: #fff;" id="slideTitle"></div>
+                <div style="font-size: 11.5px; color: #94a3b8; margin-top: 2px;" id="slideDesc"></div>
+              </div>
+              <div class="slide-dots" id="slideDots"></div>
+            </div>
+          </div>
+          <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+          <div class="progress-label">
+            <span id="progressMsg">Kurulum başlatılıyor...</span>
+            <span id="progressPct">%0</span>
+          </div>
+          <div class="err-box hidden" id="installErrorBox">
+            <div id="installErrorText" style="margin-bottom:8px;"></div>
+            <button type="button" class="btn-secondary" id="openLogsBtn">Log Klasörünü Aç</button>
+          </div>
+        </section>
+
+        <!-- STEP 4: FINISH -->
+        <section class="content hidden" id="step4">
+          <div class="eyebrow" style="color:#34d399;">Kurulum Başarılı</div>
+          <h1>TG POS Yazar Kasa Hazır</h1>
+          <p>
+            Uygulama seçtiğiniz klasöre temiz biçimde kuruldu. Eski kurulum kalıntıları temizlendi ve müşteri veritabanınız korundu.
+          </p>
+          <div class="hero-card" style="display:block; font-size:12px; color:#cbd5e1; line-height:1.7;">
+            <div><strong>Kurulum Yolu:</strong> <span id="doneInstallPath" style="font-family:ui-monospace,monospace;"></span></div>
+            <div><strong>Kurulan Sürüm:</strong> <span id="doneVersion"></span></div>
+          </div>
+          <label class="check-row" style="margin-top: 18px;">
+            <input type="checkbox" id="chkLaunchNow" checked />
+            <span>TG POS Yazar Kasa'yı şimdi çalıştır</span>
+          </label>
+        </section>
+
+        <footer class="footer">
+          <div>
+            <button type="button" class="btn-secondary" id="cancelBtn">İptal</button>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn-secondary hidden" id="backBtn">Geri</button>
+            <button type="button" class="btn-primary" id="nextBtn">İleri</button>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <script>
+      let step = 0;
+      let ctx = null;
+      let slideIdx = 0;
+      let slideTimer = null;
+
+      const $ = (id) => document.getElementById(id);
+
+      function renderSlide() {
+        const slides = (ctx && Array.isArray(ctx.slides)) ? ctx.slides : [];
+        if (!slides.length) return;
+        const s = slides[slideIdx % slides.length];
+        const media = $('slideMediaBox');
+        media.innerHTML = '';
+
+        if (s.imagePath) {
+          const img = document.createElement('img');
+          img.src = 'file://' + s.imagePath.replace(/\\/g, '/');
+          img.alt = s.title || s.slotLabel || '';
+          media.appendChild(img);
+        } else {
+          const empty = document.createElement('div');
+          empty.className = 'slide-empty-note';
+          empty.textContent = s.slotLabel ? `[${s.slotLabel}]` : '';
+          media.appendChild(empty);
+        }
+
+        $('slideTitle').textContent = s.title || '';
+        $('slideDesc').textContent = s.description || '';
+
+        const dots = $('slideDots');
+        dots.innerHTML = '';
+        slides.forEach((_, idx) => {
+          const d = document.createElement('span');
+          d.className = 'dot' + (idx === slideIdx ? ' active' : '');
+          dots.appendChild(d);
+        });
+      }
+
+      function startCarousel() {
+        renderSlide();
+        if (slideTimer) clearInterval(slideTimer);
+        slideTimer = setInterval(() => {
+          const slides = (ctx && ctx.slides) || [];
+          if (slides.length > 1) {
+            slideIdx = (slideIdx + 1) % slides.length;
+            renderSlide();
+          }
+        }, 3200);
+      }
+
+      function updateView() {
+        for (let i = 0; i <= 4; i++) {
+          $('step' + i).classList.toggle('hidden', i !== step);
+        }
+        document.querySelectorAll('.step-item').forEach((el) => {
+          const s = Number(el.getAttribute('data-step'));
+          el.classList.toggle('active', s === step);
+          el.classList.toggle('done', s < step);
+        });
+
+        $('backBtn').classList.toggle('hidden', step === 0 || step >= 3);
+        $('cancelBtn').classList.toggle('hidden', step === 4);
+
+        if (step === 1) {
+          $('nextBtn').disabled = !$('acceptEula').checked;
+          $('nextBtn').textContent = 'İleri';
+        } else if (step === 2) {
+          $('nextBtn').disabled = !$('installDirInput').value.trim();
+          $('nextBtn').textContent = 'Kurulumu Başlat';
+        } else if (step === 3) {
+          $('nextBtn').disabled = true;
+          $('cancelBtn').disabled = true;
+          $('nextBtn').textContent = 'Kuruluyor...';
+        } else if (step === 4) {
+          $('nextBtn').disabled = false;
+          $('nextBtn').textContent = 'Bitir';
+        } else {
+          $('nextBtn').disabled = false;
+          $('nextBtn').textContent = 'İleri';
+        }
+      }
+
+      async function runInstall() {
+        step = 3;
+        updateView();
+        startCarousel();
+        $('installErrorBox').classList.add('hidden');
+
+        const installDir = $('installDirInput').value.trim();
+        const res = await window.tgInstaller.startInstall({
+          installDir,
+          desktopShortcut: $('chkDesktop').checked,
+          startMenuShortcut: $('chkStartMenu').checked,
+        });
+
+        if (slideTimer) clearInterval(slideTimer);
+
+        if (!res || !res.ok) {
+          $('installErrorText').textContent = (res && res.error) ? res.error : 'Kurulum tamamlanamadı.';
+          $('installErrorBox').classList.remove('hidden');
+          $('nextBtn').disabled = false;
+          $('nextBtn').textContent = 'Tekrar Dene';
+          $('cancelBtn').disabled = false;
+          return;
+        }
+
+        $('doneInstallPath').textContent = res.installDir;
+        $('doneVersion').textContent = 'v' + res.version;
+        step = 4;
+        updateView();
+      }
+
+      (async () => {
+        ctx = await window.tgInstaller.getContext();
+        $('sideVersion').textContent = 'Sürüm ' + ctx.version;
+        $('heroProduct').textContent = ctx.productName;
+        $('heroVersion').textContent = ctx.version;
+        $('heroPublisher').textContent = ctx.publisher;
+        $('installDirInput').value = ctx.defaultInstallDir;
+
+        window.tgInstaller.onProgress((p) => {
+          const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
+          $('progressBar').style.width = pct + '%';
+          $('progressPct').textContent = '%' + pct;
+          if (p.message) $('progressMsg').textContent = p.message;
+        });
+
+        updateView();
+      })();
+
+      $('acceptEula').addEventListener('change', updateView);
+      $('installDirInput').addEventListener('input', updateView);
+
+      $('browseBtn').addEventListener('click', async () => {
+        const picked = await window.tgInstaller.pickDirectory($('installDirInput').value);
+        if (!picked.canceled && picked.path) {
+          $('installDirInput').value = picked.path;
+          updateView();
+        }
+      });
+
+      $('backBtn').addEventListener('click', () => {
+        if (step > 0 && step < 3) {
+          step--;
+          updateView();
+        }
+      });
+
+      $('nextBtn').addEventListener('click', async () => {
+        if (step === 0 || step === 1) {
+          step++;
+          updateView();
+        } else if (step === 2 || step === 3) {
+          await runInstall();
+        } else if (step === 4) {
+          if ($('chkLaunchNow').checked) {
+            await window.tgInstaller.launchInstalledApp($('doneInstallPath').textContent);
+          } else {
+            await window.tgInstaller.closeInstaller();
+          }
+        }
+      });
+
+      $('openLogsBtn').addEventListener('click', () => window.tgInstaller.openLogsDir());
+      $('cancelBtn').addEventListener('click', () => window.tgInstaller.closeInstaller());
+    </script>
+  </body>
+</html>

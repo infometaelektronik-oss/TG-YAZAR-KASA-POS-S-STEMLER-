@@ -8,6 +8,14 @@ import {
   ShoppingCart,
   User,
 } from 'lucide-react';
+import { forwardCustomerDisplayToBridges } from '../../services/customerDisplayBridge';
+import {
+  getVisibleCustomerDisplayColumns,
+  loadCustomerDisplaySettings,
+  subscribeCustomerDisplaySettings,
+  type CustomerDisplayColumnConfig,
+  type CustomerDisplaySettings,
+} from '../../shared/customerDisplayConfig';
 
 export interface CustomerDisplayPayload {
   businessName: string;
@@ -15,10 +23,17 @@ export interface CustomerDisplayPayload {
   customerName?: string;
   items: Array<{
     id: string;
+    barcode?: string;
     name: string;
+    description?: string;
     quantity: number;
     unit: string;
     unitPrice: number;
+    vatRate?: number;
+    discountPercent?: number;
+    discountAmount?: number;
+    grossTotal?: number;
+    netTotal?: number;
     total: number;
   }>;
   subtotal: number;
@@ -48,6 +63,7 @@ export function publishCustomerDisplayState(payload: CustomerDisplayPayload): vo
   } catch {
     // ignore storage/channel errors
   }
+  forwardCustomerDisplayToBridges(payload);
 }
 
 export function loadLastCustomerDisplayState(): CustomerDisplayPayload | null {
@@ -66,11 +82,18 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
   const [displayState, setDisplayState] = useState<CustomerDisplayPayload | null>(() =>
     loadLastCustomerDisplayState()
   );
+  const [displayConfig, setDisplayConfig] = useState<CustomerDisplaySettings>(() =>
+    loadCustomerDisplaySettings()
+  );
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    return subscribeCustomerDisplaySettings((next) => setDisplayConfig(next));
   }, []);
 
   useEffect(() => {
@@ -98,7 +121,56 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
       window.addEventListener('storage', onStorage);
     }
 
+    let unsubDesktop: (() => void) | undefined;
+    try {
+      if (typeof window !== 'undefined' && window.tgDesktop?.onCustomerDisplayUpdate) {
+        unsubDesktop = window.tgDesktop.onCustomerDisplayUpdate((payload) => {
+          if (payload && typeof payload === 'object') {
+            setDisplayState(payload as CustomerDisplayPayload);
+          }
+        });
+      }
+    } catch {
+      // ignore
+    }
+
+    // Support W3C Presentation API receiver connections (Chrome/Edge 2nd monitor cast)
+    try {
+      const receiver = typeof navigator !== 'undefined' ? (navigator as any).presentation?.receiver : null;
+      if (receiver?.connectionList) {
+        receiver.connectionList
+          .then((list: any) => {
+            const wireConn = (conn: any) => {
+              conn.onmessage = (evt: any) => {
+                try {
+                  const parsed = typeof evt?.data === 'string' ? JSON.parse(evt.data) : evt?.data;
+                  if (parsed && typeof parsed === 'object') {
+                    setDisplayState(parsed as CustomerDisplayPayload);
+                  }
+                } catch {
+                  // ignore malformed message
+                }
+              };
+            };
+            for (const c of list.connections || []) wireConn(c);
+            list.onconnectionavailable = (evt: any) => {
+              if (evt?.connection) wireConn(evt.connection);
+            };
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+
     return () => {
+      if (unsubDesktop) {
+        try {
+          unsubDesktop();
+        } catch {
+          // ignore
+        }
+      }
       if (ch) {
         try {
           ch.close();
@@ -114,7 +186,7 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
 
   const st: CustomerDisplayPayload = displayState || {
     businessName: 'TG POS İşletmem',
-    receiptNo: '-',
+    receiptNo: '',
     items: [],
     subtotal: 0,
     discountTotal: 0,
@@ -123,10 +195,110 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
     updatedAt: Date.now(),
   };
 
+  const hasActiveReceiptNo =
+    Boolean(st.receiptNo && st.receiptNo.trim() !== '' && st.receiptNo.trim() !== '-') &&
+    (st.items.length > 0 || st.status === 'completed');
+
   const totalUnits = useMemo(
     () => st.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0),
     [st.items]
   );
+
+  const visibleColumns = useMemo(
+    () => getVisibleCustomerDisplayColumns(displayConfig),
+    [displayConfig]
+  );
+
+  const gridTemplateColumns = useMemo(() => {
+    return visibleColumns
+      .map((c) => `minmax(${Math.max(36, Math.round(c.realMinWidth * 1.4))}px, ${c.realWidth}fr)`)
+      .join(' ');
+  }, [visibleColumns]);
+
+  const renderColumnValue = (
+    item: CustomerDisplayPayload['items'][number],
+    col: CustomerDisplayColumnConfig,
+    idx: number
+  ) => {
+    const gross =
+      item.grossTotal !== undefined
+        ? item.grossTotal
+        : Number(item.unitPrice || 0) * Number(item.quantity || 0);
+    const discPct = Number(item.discountPercent || 0);
+    const discAmt =
+      item.discountAmount !== undefined
+        ? item.discountAmount
+        : discPct > 0
+        ? (gross * discPct) / 100
+        : 0;
+    const net = item.netTotal !== undefined ? item.netTotal : Number(item.total || 0);
+    const vat = item.vatRate !== undefined ? item.vatRate : 10;
+
+    switch (col.key) {
+      case 'cBARKOD':
+        return (
+          <span className="font-mono text-[10.5px] text-sky-200/90 tabular-nums truncate block">
+            {item.barcode || '-'}
+          </span>
+        );
+      case 'cURUNADI':
+        return (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10.5px] font-mono text-slate-400 tabular-nums w-4 flex-shrink-0">
+              {idx + 1}
+            </span>
+            <span className="font-bold text-slate-100 truncate">{item.name}</span>
+          </div>
+        );
+      case 'cURUNTANIM':
+        return (
+          <span className="text-slate-300 truncate block text-[11px]">
+            {item.description || item.name}
+          </span>
+        );
+      case 'cADET':
+        return (
+          <span className="font-semibold text-slate-200 tabular-nums">
+            {item.unit === 'kg' ? formatTR(item.quantity, 2) : item.quantity}
+          </span>
+        );
+      case 'cBIRIM':
+        return <span className="text-slate-300 uppercase text-[10.5px]">{item.unit}</span>;
+      case 'cBRFIYAT':
+        return (
+          <span className="font-mono text-slate-200 tabular-nums">
+            {formatTR(item.unitPrice)}
+          </span>
+        );
+      case 'cKDVORAN':
+        return <span className="font-mono text-sky-300 tabular-nums">%{vat}</span>;
+      case 'cINDIRIM':
+        return (
+          <span
+            className={`font-mono tabular-nums ${discPct > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}`}
+          >
+            {discPct > 0 ? `%${formatTR(discPct, discPct % 1 === 0 ? 0 : 1)}` : '-'}
+          </span>
+        );
+      case 'cINDTUTAR':
+        return (
+          <span
+            className={`font-mono tabular-nums ${discAmt > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}`}
+          >
+            {discAmt > 0 ? `-${formatTR(discAmt)}` : '-'}
+          </span>
+        );
+      case 'cTUTAR':
+        return (
+          <span className="font-mono text-slate-200 tabular-nums">{formatTR(gross)}</span>
+        );
+      case 'cNetTutar':
+      default:
+        return (
+          <span className="font-mono font-bold text-white tabular-nums">{formatTR(net)} TL</span>
+        );
+    }
+  };
 
   const statusHeading =
     st.status === 'completed'
@@ -140,7 +312,7 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
       ? 'Ödemeniz başarıyla alındı'
       : st.customerName
       ? st.customerName
-      : 'Güzel işler dileriz';
+      : 'İyi günler dileriz';
 
   return (
     <div
@@ -153,29 +325,25 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
         embedded ? 'rounded-xl border border-[#17468c]' : 'min-h-screen'
       } text-slate-100 flex flex-col overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.75)]`}
     >
-      {/* Top Banner */}
-      <div className="bg-gradient-to-b from-[#071836] to-[#030b1b] px-4 sm:px-5 py-3 border-b border-[#164182] flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-lg bg-[#051126] border border-[#1d509c] flex items-center justify-center p-1 flex-shrink-0 shadow-inner">
-            <img
-              src="/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png"
-              alt="TG POS"
-              className="w-full h-full object-contain"
-            />
+      {/* Top Banner: Dynamic business name on left; clock, greeting & TG POS logo on right */}
+      <div className="bg-gradient-to-b from-[#071836] to-[#030b1b] px-4 sm:px-5 py-3 border-b border-sky-400/45 shadow-[0_2px_16px_rgba(14,165,233,0.16)] flex items-center justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-lg sm:text-xl font-black tracking-tight text-white truncate drop-shadow-[0_0_8px_rgba(56,189,248,0.22)]">
+            {st.businessName || 'TG POS İşletmem'}
           </div>
-          <div className="min-w-0">
-            <div className="text-base sm:text-lg font-black tracking-tight text-white truncate">
-              {st.businessName}
-            </div>
-            <div className="text-[11px] font-semibold tracking-wide text-slate-300 truncate">
-              CANLI MÜŞTERİ EKRANI <span className="text-sky-400 px-1">•</span> FİŞ NO:{' '}
-              <span className="font-mono text-sky-200">{st.receiptNo}</span>
-            </div>
+          <div className="text-[11px] font-semibold tracking-wide text-slate-300 truncate mt-0.5">
+            {hasActiveReceiptNo ? (
+              <>
+                FİŞ NO: <span className="font-mono text-sky-300 font-bold">{st.receiptNo}</span>
+              </>
+            ) : (
+              <span className="text-sky-200/85">Hoş geldiniz, iyi günler dileriz</span>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-2.5 flex-shrink-0">
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-[#184486] bg-[#040f24]/95">
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-sky-400/35 bg-[#040f24]/95">
             <Clock className="w-4 h-4 text-sky-400 flex-shrink-0" />
             <div>
               <div className="text-sm font-black font-mono tabular-nums text-white leading-tight">
@@ -195,18 +363,26 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-[#184486] bg-[#040f24]/95">
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-sky-400/35 bg-[#040f24]/95">
             <div>
               <div className="text-xs font-black tracking-wide text-white leading-tight">
                 {statusHeading}
               </div>
-              <div className="text-[10.5px] font-medium text-slate-300 truncate max-w-[140px] leading-tight">
+              <div className="text-[10.5px] font-medium text-sky-200/90 truncate max-w-[150px] leading-tight">
                 {statusSubheading}
               </div>
             </div>
-            <div className="w-7 h-7 rounded-md bg-[#081b3b] border border-[#1e53a3] flex items-center justify-center flex-shrink-0">
+            <div className="w-7 h-7 rounded-md bg-[#081b3b] border border-sky-400/45 flex items-center justify-center flex-shrink-0">
               <User className="w-4 h-4 text-sky-300" />
             </div>
+          </div>
+
+          <div className="w-11 h-11 rounded-lg bg-[#051126] border border-sky-400/50 flex items-center justify-center p-1 flex-shrink-0 shadow-[0_0_14px_rgba(56,189,248,0.28)]">
+            <img
+              src="/assets/aistudio/TG_Yazar_Kasa_POS__konu_85b31b65.png"
+              alt="TG POS"
+              className="w-full h-full object-contain"
+            />
           </div>
         </div>
       </div>
@@ -221,53 +397,72 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
         <div
           className={`${
             embedded ? 'md:col-span-7' : 'lg:col-span-7'
-          } bg-[#051024]/95 border border-[#164182] rounded-xl flex flex-col overflow-hidden min-h-[220px] shadow-[inset_0_1px_0_rgba(56,189,248,0.12)]`}
+          } bg-[#051024]/95 border border-sky-400/50 rounded-xl flex flex-col overflow-hidden min-h-[220px] shadow-[0_0_24px_rgba(14,165,233,0.18),inset_0_1px_0_rgba(56,189,248,0.28)]`}
         >
-          {/* Table Title Header */}
-          <div className="px-4 py-2.5 bg-gradient-to-r from-[#081d42] to-[#061530] border-b border-[#164182] flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-black tracking-wide text-white">
-              <ShoppingCart className="w-4 h-4 text-sky-400" />
-              <span>SEPETİNİZ ({st.items.length} ÜRÜN)</span>
+          {/* Table Title Header (Band0 from MusteriEkran.ini) */}
+          <div className="px-4 py-2.5 bg-gradient-to-r from-[#0a2554] via-[#071c40] to-[#05132b] border-b border-sky-400/45 flex items-center justify-between gap-2 shadow-[0_2px_12px_rgba(56,189,248,0.15)]">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-black tracking-wide text-white min-w-0">
+              <ShoppingCart className="w-4 h-4 text-sky-300 flex-shrink-0 drop-shadow-[0_0_6px_rgba(56,189,248,0.75)]" />
+              <span className="truncate">
+                {displayConfig.bandVisible ? displayConfig.bandCaption : 'SEPETİNİZ'} ({st.items.length} ÜRÜN)
+              </span>
             </div>
-            <span className="font-mono text-xs font-semibold text-slate-300 tabular-nums">
-              {new Date(st.updatedAt).toLocaleTimeString('tr-TR')}
+            <span className="font-mono text-xs font-semibold text-sky-200 tabular-nums flex-shrink-0">
+              {now.toLocaleTimeString('tr-TR')}
             </span>
           </div>
 
-          {/* Column Labels */}
-          <div className="grid grid-cols-12 px-4 py-2 bg-[#040d1f] border-b border-[#112d5c] text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-            <div className="col-span-6">ÜRÜN ADI</div>
-            <div className="col-span-2 text-center">MİKTAR</div>
-            <div className="col-span-2 text-right">BİRİM FİYAT</div>
-            <div className="col-span-2 text-right">TUTAR</div>
-          </div>
-
-          {/* Rows */}
-          <div className="flex-1 overflow-y-auto divide-y divide-[#102952]">
-            {st.items.map((item, idx) => (
+          {/* Dynamic Column Labels & Rows driven by MusteriEkran.ini */}
+          <div className="flex-1 overflow-auto min-h-0 flex flex-col">
+            <div className="min-w-[540px] flex-1 flex flex-col">
               <div
-                key={item.id}
-                className={`grid grid-cols-12 items-center px-4 py-2.5 text-xs ${
-                  idx === 0 ? 'bg-[#091f42]/80' : 'bg-transparent'
-                }`}
+                style={{ gridTemplateColumns }}
+                className="grid gap-2 px-3 py-2 bg-[#040d1f] border-b border-sky-400/35 text-[10px] font-bold uppercase tracking-wider text-sky-200/80"
               >
-                <div className="col-span-6 min-w-0 pr-2 flex items-center gap-2.5">
-                  <span className="text-[11px] font-mono text-slate-400 tabular-nums w-4 flex-shrink-0">
-                    {idx + 1}
-                  </span>
-                  <span className="font-bold text-slate-100 truncate">{item.name}</span>
-                </div>
-                <div className="col-span-2 text-center font-semibold text-slate-200 tabular-nums">
-                  {item.unit === 'kg' ? formatTR(item.quantity, 2) : item.quantity}
-                </div>
-                <div className="col-span-2 text-right font-mono text-slate-200 tabular-nums">
-                  {formatTR(item.unitPrice)} TL
-                </div>
-                <div className="col-span-2 text-right font-mono font-bold text-white tabular-nums">
-                  {formatTR(item.total)} TL
-                </div>
+                {visibleColumns.map((col) => (
+                  <div
+                    key={col.key}
+                    className={`truncate ${
+                      col.align === 'center'
+                        ? 'text-center'
+                        : col.align === 'right'
+                        ? 'text-right'
+                        : 'text-left'
+                    }`}
+                  >
+                    {col.caption}
+                  </div>
+                ))}
               </div>
-            ))}
+
+              {/* Rows with luminous blue dividers */}
+              <div className="flex-1 overflow-y-auto divide-y divide-sky-400/30">
+                {st.items.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    style={{ gridTemplateColumns }}
+                    className={`grid gap-2 items-center px-3 py-2.5 text-xs transition-colors ${
+                      idx === 0
+                        ? 'bg-gradient-to-r from-[#0b2a5c]/90 via-[#081f47]/80 to-[#061838]/75 shadow-[inset_0_0_12px_rgba(56,189,248,0.12)]'
+                        : 'bg-transparent hover:bg-sky-500/10'
+                    }`}
+                  >
+                    {visibleColumns.map((col) => (
+                      <div
+                        key={col.key}
+                        className={`min-w-0 ${
+                          col.align === 'center'
+                            ? 'text-center'
+                            : col.align === 'right'
+                            ? 'text-right'
+                            : 'text-left'
+                        }`}
+                      >
+                        {renderColumnValue(item, col, idx)}
+                      </div>
+                    ))}
+                  </div>
+                ))}
 
             {st.items.length === 0 && (
               <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-slate-400 text-xs gap-2 p-6 text-center">
@@ -290,10 +485,12 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
                 )}
               </div>
             )}
+              </div>
+            </div>
           </div>
 
           {/* Bottom Table Footer */}
-          <div className="px-4 py-2.5 bg-[#040d1f] border-t border-[#143770] flex items-center justify-between text-xs font-bold">
+          <div className="px-4 py-2.5 bg-[#040d1f] border-t border-sky-400/40 flex items-center justify-between text-xs font-bold shadow-[0_-2px_10px_rgba(56,189,248,0.12)]">
             <div className="flex items-center gap-2 text-slate-300">
               <ShoppingBag className="w-4 h-4 text-sky-400" />
               <span>
@@ -328,7 +525,7 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
               {formatTR(st.grandTotal)} TL
             </div>
 
-            <div className="border-t border-emerald-500/20 pt-3.5 space-y-2">
+            <div className="border-t border-emerald-500/25 pt-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs font-bold">
                 <span className="flex items-center gap-2 text-slate-200">
                   <CreditCard className="w-4 h-4 text-emerald-400 flex-shrink-0" />
@@ -364,8 +561,17 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
               )}
             </div>
 
+            {/* TG BİLİŞİM Logo directly below payable total */}
+            <div className="mt-2 rounded-xl border border-sky-400/25 bg-black/55 px-3 py-2 flex items-center justify-center shadow-[0_0_24px_rgba(14,165,233,0.18)]">
+              <img
+                src="/assets/aistudio/TG-BILISIM-logo-small_892168f8.jpg"
+                alt="TG Bilişim"
+                className="w-full max-w-[260px] max-h-[155px] object-contain mix-blend-lighten select-none pointer-events-none"
+              />
+            </div>
+
             {st.lastScannedName && (
-              <div className="bg-[#041428]/90 border border-[#174385] rounded-lg p-3 space-y-1">
+              <div className="bg-[#041428]/90 border border-sky-400/35 rounded-lg p-3 space-y-1">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
                   SON OKUTULAN ÜRÜN
                 </div>
@@ -377,15 +583,6 @@ export const CustomerDisplayScreen: React.FC<{ embedded?: boolean }> = ({ embedd
                 )}
               </div>
             )}
-          </div>
-
-          {/* Subtle watermark emblem in lower open area */}
-          <div className="flex items-center justify-center py-2 opacity-20 pointer-events-none select-none">
-            <img
-              src="/assets/aistudio/tg-logo-seffaf_8af6fcf2.png"
-              alt=""
-              className="w-36 h-36 object-contain"
-            />
           </div>
         </div>
       </div>

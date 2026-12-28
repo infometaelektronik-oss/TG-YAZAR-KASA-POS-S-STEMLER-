@@ -192,7 +192,7 @@ export function scanHostSerialAndUsbPorts(): DiscoveredHardwareEntry[] {
           chipsetLabel: match.vendorDescriptor?.chipsetOrBrand,
           confidence: match.confidence,
           reason: match.reason,
-          recommendedModel: match.matchedModels[0],
+          recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
           candidateModels: match.matchedModels,
           isLiveReachable: true,
         });
@@ -232,8 +232,8 @@ export function scanHostSerialAndUsbPorts(): DiscoveredHardwareEntry[] {
           reason:
             target.prefix === 'lp'
               ? 'İşletim sistemi USB yazıcı portu algılandı'
-              : `${devPath} seri/USB aygıt düğümü bulundu`,
-          recommendedModel: match.matchedModels[0],
+              : `${devPath} seri/USB aygıt düğümü bulundu — model seçimi gerekli`,
+          recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
           candidateModels: match.matchedModels,
           isLiveReachable: true,
         });
@@ -264,9 +264,9 @@ export function scanHostSerialAndUsbPorts(): DiscoveredHardwareEntry[] {
           connectionType: 'rs232_serial',
           portOrAddress: devPath,
           baudRate: 9600,
-          confidence: 35,
-          reason: `Donanımsal RS-232 UART portu algılandı (${devPath})`,
-          recommendedModel: match.matchedModels[0],
+          confidence: match.confidence,
+          reason: `Donanımsal RS-232 UART portu algılandı (${devPath}) — model seçimi gerekli`,
+          recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
           candidateModels: match.matchedModels,
           isLiveReachable: true,
         });
@@ -296,9 +296,9 @@ export function scanHostSerialAndUsbPorts(): DiscoveredHardwareEntry[] {
           connectionType: /bluetooth/i.test(file) ? 'bluetooth_spp' : 'usb_serial',
           portOrAddress: devPath,
           baudRate: match.matchedModels[0]?.defaultBaudRate || 9600,
-          confidence: Math.max(match.confidence, 50),
+          confidence: match.confidence,
           reason: `macOS seri/USB cihaz noktası algılandı (${devPath})`,
-          recommendedModel: match.matchedModels[0],
+          recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
           candidateModels: match.matchedModels,
           isLiveReachable: true,
         });
@@ -329,9 +329,9 @@ export function scanHostSerialAndUsbPorts(): DiscoveredHardwareEntry[] {
           connectionType: 'rs232_serial',
           portOrAddress: comName.toUpperCase(),
           baudRate: match.matchedModels[0]?.defaultBaudRate || 9600,
-          confidence: Math.max(match.confidence, 45),
-          reason: `Windows seri portu algılandı (${comName.toUpperCase()})`,
-          recommendedModel: match.matchedModels[0],
+          confidence: match.confidence,
+          reason: `Windows seri portu algılandı (${comName.toUpperCase()}) — model seçimi gerekli`,
+          recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
           candidateModels: match.matchedModels,
           isLiveReachable: true,
         });
@@ -393,9 +393,9 @@ export async function probeLanHardwarePorts(
         portOrAddress: check.host,
         tcpPort: check.port,
         baudRate: match.matchedModels[0]?.defaultBaudRate,
-        confidence: Math.max(match.confidence, 65),
-        reason: `${check.host}:${check.port} TCP servisi aktif (${probe.latencyMs} ms)`,
-        recommendedModel: match.matchedModels[0],
+        confidence: match.confidence,
+        reason: `${check.host}:${check.port} TCP servisi aktif (${probe.latencyMs} ms)${match.confidence >= 55 ? ` — ${match.reason}` : ' — model seçimi önerilir'}`,
+        recommendedModel: match.confidence >= 55 ? match.matchedModels[0] : undefined,
         candidateModels: match.matchedModels,
         isLiveReachable: true,
       };
@@ -532,9 +532,10 @@ export async function pollScaleOverTcp(options: {
     });
 
     socket.on('data', (chunk) => {
-      receivedBuf = Buffer.concat([receivedBuf, chunk]);
+      const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      receivedBuf = Buffer.concat([receivedBuf, chunkBuf]);
       const rawAscii = receivedBuf.toString('utf8').trim();
-      if (rawAscii.length >= 4 || chunk.includes(0x0a) || chunk.includes(0x0d)) {
+      if (rawAscii.length >= 4 || chunkBuf.includes(0x0a) || chunkBuf.includes(0x0d)) {
         const latencyMs = Date.now() - start;
         const parsed = parseScaleData(rawAscii, options.protocol, options.customRegex, 1);
         finish({

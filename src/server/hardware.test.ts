@@ -251,10 +251,16 @@ test('SQLite schema v8 hardware_devices & hardware_configs persistence', () => {
   assert.equal(row.driver_package, 'TG-OKC-Ingenico-GMP3');
 });
 
-test('AI hardware planner recommends sector baseline driver profiles cleanly when offline', async () => {
+test('AI hardware planner recommends sector baseline driver profiles cleanly when explicitly opted in', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
+    const defaultPlan = await planAiHardwareSetup({
+      scannedCandidates: [],
+      businessSector: 'kafe',
+    });
+    assert.equal(defaultPlan.plannedInstalls.length, 0);
+
     const plan = await planAiHardwareSetup({
       scannedCandidates: [],
       businessSector: 'kafe',
@@ -267,4 +273,18 @@ test('AI hardware planner recommends sector baseline driver profiles cleanly whe
   } finally {
     if (prevKey) process.env.GEMINI_API_KEY = prevKey;
   }
+});
+
+test('Descriptor matcher rejects false positives on raw OS ports and generic USB-UART bridges', () => {
+  const ttyS3 = matchHardwareByDescriptors({ portPath: '/dev/ttyS3' });
+  assert.equal(ttyS3.matchedModels.length, 0, '/dev/ttyS3 must not match Desis S3 scale');
+  assert.equal(ttyS3.confidence, 0);
+
+  const ch340 = matchHardwareByDescriptors({
+    usbVendorId: '1a86',
+    usbProductId: '7523',
+    productName: 'USB Serial',
+  });
+  assert.equal(ch340.vendorDescriptor?.vendorName, 'QinHeng Electronics');
+  assert.ok(ch340.confidence < 55, 'Generic CH340 without brand text must stay below auto-install confidence');
 });

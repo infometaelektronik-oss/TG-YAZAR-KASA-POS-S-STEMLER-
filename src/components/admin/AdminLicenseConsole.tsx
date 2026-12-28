@@ -31,6 +31,8 @@ import {
   ExternalLink,
   Tablet,
   Play,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { SECTOR_FEATURE_TOGGLES } from '../../shared/sectorRegistry';
 import { AuthUser, LicenseStatusSummary } from '../../types/pos';
@@ -53,14 +55,35 @@ interface LicenseBindingRow {
   created_at: number;
 }
 
+type ManagedUserRole = 'admin' | 'branch_manager' | 'cashier' | 'warehouse' | 'accounting';
+
+const ROLE_LABELS: Record<ManagedUserRole, string> = {
+  admin: 'Yönetici (Admin)',
+  branch_manager: 'Şube Müdürü',
+  cashier: 'Kasiyer',
+  warehouse: 'Depo Sorumlusu',
+  accounting: 'Muhasebe',
+};
+
 interface AdminLicenseRow {
   id: string;
   keyHint: string;
   plan: 'PRO_SINGLE' | 'PRO_MULTI' | 'ENTERPRISE_22';
   status: 'available' | 'active' | 'suspended' | 'revoked';
   customerName: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  boundUserId: string | null;
   boundUsername: string | null;
+  boundUserFullName: string | null;
+  boundUserRole: ManagedUserRole | null;
+  boundUserIsActive: boolean | null;
+  boundUserLockedUntil: number | null;
+  boundUserFailedAttempts: number;
+  boundUserLastLoginAt: number | null;
   boundBusinessId: string | null;
+  boundBusinessName: string | null;
+  isIsolatedTenant: boolean;
   boundPlatform: string | null;
   maxActivations: number;
   activationCount: number;
@@ -79,6 +102,20 @@ interface GeneratedLicenseItem {
   keyHint: string;
   plan: string;
   expiresAt: number | null;
+  username?: string | null;
+  customerName?: string | null;
+  status?: string;
+}
+
+function generateStrongCustomerPassword(length = 12): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%';
+  const arr = new Uint32Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < length; i++) arr[i] = Math.floor(Math.random() * chars.length);
+  }
+  return Array.from(arr, (v) => chars[v % chars.length]).join('');
 }
 
 const PLAN_LABELS: Record<string, string> = {
@@ -165,6 +202,7 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
   // Auth / Setup forms
   const [authUser, setAuthUser] = useState('admin');
   const [authPass, setAuthPass] = useState('');
+  const [showAuthPass, setShowAuthPass] = useState(false);
   const [authTotp, setAuthTotp] = useState('');
   const [enableTotpOnSetup, setEnableTotpOnSetup] = useState(false);
   const [requiresTotp, setRequiresTotp] = useState(false);
@@ -189,26 +227,49 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
   const [genMaxActivations, setGenMaxActivations] = useState(1);
   const [genDays, setGenDays] = useState('365');
   const [genCustomer, setGenCustomer] = useState('');
+  const [genPhone, setGenPhone] = useState('');
+  const [genEmail, setGenEmail] = useState('');
   const [genNotes, setGenNotes] = useState('');
+  const [genWithAccount, setGenWithAccount] = useState(false);
+  const [genUsername, setGenUsername] = useState('');
+  const [genFullName, setGenFullName] = useState('');
+  const [genPassword, setGenPassword] = useState('');
+  const [genRole, setGenRole] = useState<ManagedUserRole>('admin');
+  const [showGenPassword, setShowGenPassword] = useState(true);
   const [genBusy, setGenBusy] = useState(false);
   const [newlyGenerated, setNewlyGenerated] = useState<GeneratedLicenseItem[]>([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Edit modal state
   const [editingLicense, setEditingLicense] = useState<AdminLicenseRow | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [showEditPassword, setShowEditPassword] = useState(false);
   const [editForm, setEditForm] = useState({
+    status: 'available' as 'available' | 'active' | 'suspended' | 'revoked',
     customerName: '',
+    contactPhone: '',
+    contactEmail: '',
     plan: 'ENTERPRISE_22' as 'PRO_SINGLE' | 'PRO_MULTI' | 'ENTERPRISE_22',
     maxActivations: 1,
     expiresDate: '',
     suspendedReason: '',
     notes: '',
+    username: '',
+    fullName: '',
+    businessName: '',
+    password: '',
+    role: 'admin' as ManagedUserRole,
+    isActive: true,
+    unlockAccount: false,
   });
 
   const [banner, setBanner] = useState<{ msg: string; tone: 'ok' | 'err' } | null>(null);
 
   // Tab & Remote Support Control state
-  const [activeTab, setActiveTab] = useState<'licenses' | 'remote' | 'pos_preview'>('licenses');
+  const [activeTab, setActiveTab] = useState<'licenses' | 'remote' | 'system' | 'pos_preview'>('licenses');
+  const [systemOverview, setSystemOverview] = useState<any | null>(null);
+  const [systemBusy, setSystemBusy] = useState(false);
+  const [systemActionResult, setSystemActionResult] = useState<string | null>(null);
   const [posPreviewKey, setPosPreviewKey] = useState(1);
   const [posViewport, setPosViewport] = useState<'full' | 'desktop' | 'tablet'>('full');
   const [posExpanded, setPosExpanded] = useState(false);
@@ -313,6 +374,38 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
       setRemoteListBusy(false);
     }
   }, [adminToken, adminFetch]);
+
+  const loadSystemOverview = useCallback(async () => {
+    if (!adminToken) return;
+    setSystemBusy(true);
+    try {
+      const data = await adminFetch('/api/admin-panel/system-overview');
+      setSystemOverview(data);
+    } catch (err: any) {
+      notify(err?.message || 'Sistem teşhis özeti alınamadı.', 'err');
+    } finally {
+      setSystemBusy(false);
+    }
+  }, [adminToken, adminFetch]);
+
+  const handleRunSystemAction = async (action: string, label: string) => {
+    setSystemBusy(true);
+    setSystemActionResult(null);
+    try {
+      const res = await adminFetch('/api/admin-panel/system-action', {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      const msg = res?.message || `${label} tamamlandı.`;
+      setSystemActionResult(msg);
+      notify(msg);
+      await loadSystemOverview();
+    } catch (err: any) {
+      notify(err?.message || `${label} başarısız.`, 'err');
+    } finally {
+      setSystemBusy(false);
+    }
+  };
 
   const loadRemoteSessionDetail = useCallback(
     async (sessionCode: string) => {
@@ -587,23 +680,53 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
 
   const handleGenerateLicenses = async (e: React.FormEvent) => {
     e.preventDefault();
+    const countVal = Math.max(1, Math.min(50, Number(genCount) || 1));
+    if (genWithAccount && countVal === 1) {
+      if (genUsername.trim().length < 3) {
+        notify('Müşteri kullanıcı adı en az 3 karakter olmalıdır.', 'err');
+        return;
+      }
+      if (genPassword.length < 6) {
+        notify('Müşteri şifresi en az 6 karakter olmalıdır.', 'err');
+        return;
+      }
+    }
+
     setGenBusy(true);
     try {
       const daysNum = Number(genDays);
       const data = await adminFetch('/api/admin-panel/licenses/generate', {
         method: 'POST',
         body: JSON.stringify({
-          count: Math.max(1, Math.min(50, Number(genCount) || 1)),
+          count: countVal,
           plan: genPlan,
           customerName: genCustomer.trim() || undefined,
+          contactPhone: genPhone.trim() || undefined,
+          contactEmail: genEmail.trim() || undefined,
           notes: genNotes.trim() || undefined,
           maxActivations: Math.max(1, Math.min(100, Number(genMaxActivations) || 1)),
           expiresInDays: daysNum > 0 ? daysNum : null,
+          ...(genWithAccount && countVal === 1
+            ? {
+                account: {
+                  username: genUsername.trim().toLowerCase(),
+                  fullName: genFullName.trim() || genCustomer.trim() || genUsername.trim(),
+                  password: genPassword,
+                  role: genRole,
+                },
+              }
+            : {}),
         }),
       });
       setNewlyGenerated(data.licenses || []);
       setGenCustomer('');
+      setGenPhone('');
+      setGenEmail('');
       setGenNotes('');
+      setGenUsername('');
+      setGenFullName('');
+      setGenPassword('');
+      setGenWithAccount(false);
       await loadLicenses();
       notify(`${(data.licenses || []).length} adet resmi lisans anahtarı üretildi.`);
     } catch (err: any) {
@@ -631,36 +754,89 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
 
   const openEditModal = (lic: AdminLicenseRow) => {
     setEditingLicense(lic);
+    setShowEditPassword(false);
     setEditForm({
+      status: lic.status,
       customerName: lic.customerName || '',
+      contactPhone: lic.contactPhone || '',
+      contactEmail: lic.contactEmail || '',
       plan: lic.plan,
       maxActivations: lic.maxActivations,
       expiresDate: lic.expiresAt ? new Date(lic.expiresAt).toISOString().slice(0, 10) : '',
       suspendedReason: lic.suspendedReason || '',
       notes: lic.notes || '',
+      username: lic.boundUsername || '',
+      fullName: lic.boundUserFullName || lic.customerName || '',
+      businessName: lic.boundBusinessName || lic.customerName || '',
+      password: '',
+      role: lic.boundUserRole || 'admin',
+      isActive: lic.boundUserIsActive !== false,
+      unlockAccount: false,
     });
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLicense) return;
+
+    const wantsAccountUpdate =
+      Boolean(editingLicense.boundUserId) ||
+      Boolean(editForm.username.trim()) ||
+      Boolean(editForm.password);
+
+    if (wantsAccountUpdate && !editingLicense.boundUserId) {
+      if (!editForm.username.trim() || editForm.username.trim().length < 3) {
+        notify('Yeni müşteri hesabı için en az 3 karakterli kullanıcı adı girin.', 'err');
+        return;
+      }
+      if (!editForm.password || editForm.password.length < 6) {
+        notify('Yeni müşteri hesabı için en az 6 karakterli şifre girin.', 'err');
+        return;
+      }
+    }
+    if (editForm.password && editForm.password.length < 6) {
+      notify('Yeni şifre en az 6 karakter olmalıdır.', 'err');
+      return;
+    }
+
+    setEditSaving(true);
     try {
       await adminFetch(`/api/admin-panel/licenses/${editingLicense.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          status: editForm.status,
           customerName: editForm.customerName.trim() || null,
+          contactPhone: editForm.contactPhone.trim() || null,
+          contactEmail: editForm.contactEmail.trim() || null,
           plan: editForm.plan,
           maxActivations: Math.max(1, Number(editForm.maxActivations) || 1),
           expiresAt: editForm.expiresDate ? new Date(`${editForm.expiresDate}T23:59:59`).getTime() : null,
           suspendedReason: editForm.suspendedReason.trim() || null,
           notes: editForm.notes.trim() || null,
+          ...(wantsAccountUpdate
+            ? {
+                account: {
+                  username: editForm.username.trim().toLowerCase() || undefined,
+                  fullName: editForm.fullName.trim() || undefined,
+                  businessName: editingLicense.isIsolatedTenant
+                    ? editForm.businessName.trim() || undefined
+                    : undefined,
+                  password: editForm.password || undefined,
+                  role: editForm.role,
+                  isActive: editForm.isActive,
+                  unlockAccount: editForm.unlockAccount || undefined,
+                },
+              }
+            : {}),
         }),
       });
       setEditingLicense(null);
       await loadLicenses();
-      notify('Lisans detayları güncellendi.');
+      notify('Lisans ve müşteri hesabı bilgileri kaydedildi.');
     } catch (err: any) {
       notify(err?.message || 'Güncelleme başarısız.', 'err');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -728,6 +904,15 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
               </div>
             )}
 
+            {!isSetup && statusInfo?.authMode === 'env' && (
+              <div className="p-2.5 rounded bg-sky-950/50 border border-sky-500/40 text-sky-200 text-[11px] leading-relaxed">
+                <span className="font-bold text-sky-300">Ortam Anahtarı (ENV) Modu:</span>{' '}
+                Yerel veritabanında kayıtlı yönetici hesabı bulunmadığı için giriş yalnızca AI Studio Secrets / ortam değişkenlerindeki{' '}
+                <code className="font-mono text-white">{statusInfo.configuredUsername || 'TGBİLİŞİM'}</code> kullanıcı adı ve{' '}
+                <code className="font-mono text-white">ADMIN_PANEL_PASSCODE</code> parolası ile yapılır.
+              </div>
+            )}
+
             <div>
               <label className="block font-bold text-slate-300 mb-1">Yönetici Kullanıcı Adı</label>
               <input
@@ -744,14 +929,24 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
               <label className="block font-bold text-slate-300 mb-1">
                 {isSetup ? 'Yönetici Parolası (en az 8 karakter)' : 'Yönetici Parolası'}
               </label>
-              <input
-                type="password"
-                required
-                minLength={isSetup ? 8 : 1}
-                value={authPass}
-                onChange={(e) => setAuthPass(e.target.value)}
-                className="w-full px-3 py-2 rounded bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-emerald-500"
-              />
+              <div className="relative">
+                <input
+                  type={showAuthPass ? 'text' : 'password'}
+                  required
+                  minLength={isSetup ? 8 : 1}
+                  value={authPass}
+                  onChange={(e) => setAuthPass(e.target.value)}
+                  className="w-full px-3 py-2 pr-10 rounded bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAuthPass((v) => !v)}
+                  aria-label={showAuthPass ? 'Parolayı gizle' : 'Parolayı göster'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  {showAuthPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
             {isSetup && (
@@ -868,7 +1063,20 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
               }`}
             >
               <Wrench className="w-3.5 h-3.5" />
-              <span>Uzaktan Kontrol &amp; Müşteri Onarım ({remoteSessions.length})</span>
+              <span>Uzaktan Kontrol &amp; Onarım ({remoteSessions.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('system');
+                loadSystemOverview();
+              }}
+              className={`px-3.5 py-2 rounded text-xs font-black flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'system' ? 'bg-sky-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Sistem &amp; Veritabanı</span>
             </button>
             <button
               type="button"
@@ -1022,7 +1230,21 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
               </button>
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-6">
+            <div className="sm:col-span-2 lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={genPhone}
+                onChange={(e) => setGenPhone(e.target.value)}
+                placeholder="Telefon (isteğe bağlı, örn: 05xx...)"
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+              />
+              <input
+                type="email"
+                value={genEmail}
+                onChange={(e) => setGenEmail(e.target.value)}
+                placeholder="E-posta (isteğe bağlı)"
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+              />
               <input
                 type="text"
                 value={genNotes}
@@ -1031,6 +1253,93 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                 className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs"
               />
             </div>
+
+            {Number(genCount) === 1 && (
+              <div className="sm:col-span-2 lg:col-span-6 border border-slate-200 rounded bg-slate-50 p-3 space-y-2.5">
+                <label className="inline-flex items-center gap-2 font-black text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={genWithAccount}
+                    onChange={(e) => setGenWithAccount(e.target.checked)}
+                    className="rounded border-slate-400"
+                  />
+                  <span>Müşteri hesabını (Kullanıcı Adı &amp; Şifre) şimdi oluştur — Android / Windows / Web'de hemen giriş yapsın</span>
+                </label>
+
+                {genWithAccount && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Kullanıcı Adı *</label>
+                      <input
+                        type="text"
+                        required={genWithAccount}
+                        minLength={3}
+                        value={genUsername}
+                        onChange={(e) => setGenUsername(e.target.value)}
+                        placeholder="örn: yilmazmarket"
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Ad Soyad / Yetkili</label>
+                      <input
+                        type="text"
+                        value={genFullName}
+                        onChange={(e) => setGenFullName(e.target.value)}
+                        placeholder="örn: Ahmet Yılmaz"
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Yetki Rolü</label>
+                      <select
+                        value={genRole}
+                        onChange={(e) => setGenRole(e.target.value as ManagedUserRole)}
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-bold"
+                      >
+                        {Object.entries(ROLE_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>{label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Şifre * (min. 6)</label>
+                      <div className="flex gap-1">
+                        <input
+                          type={showGenPassword ? 'text' : 'password'}
+                          required={genWithAccount}
+                          minLength={6}
+                          value={genPassword}
+                          onChange={(e) => setGenPassword(e.target.value)}
+                          placeholder="••••••"
+                          className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGenPassword((v) => !v)}
+                          className="px-2 border border-slate-300 rounded bg-white hover:bg-slate-100 cursor-pointer"
+                          title="Göster/Gizle"
+                        >
+                          {showGenPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pw = generateStrongCustomerPassword(12);
+                            setGenPassword(pw);
+                            setShowGenPassword(true);
+                          }}
+                          className="px-2 rounded bg-slate-900 text-white font-bold text-[10px] whitespace-nowrap cursor-pointer"
+                          title="Güçlü şifre üret"
+                        >
+                          Üret
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           {newlyGenerated.length > 0 && (
@@ -1046,9 +1355,10 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                   >
                     <div>
                       <div className="font-mono text-sm font-black text-slate-900 select-all">{g.rawKey}</div>
-                      <div className="text-[10px] text-slate-500">
+                      <div className="text-[10px] text-slate-600">
                         {PLAN_LABELS[g.plan] || g.plan} •{' '}
                         {g.expiresAt ? `Bitiş: ${new Date(g.expiresAt).toLocaleDateString('tr-TR')}` : 'Süresiz'}
+                        {g.username ? ` • Hesap: @${g.username}` : ''}
                       </div>
                     </div>
                     <button
@@ -1076,8 +1386,8 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Anahtar ipucu, müşteri, kullanıcı..."
-                  className="pl-8 pr-3 py-1.5 border border-slate-300 rounded bg-white w-64"
+                  placeholder="Anahtar, müşteri, telefon, e-posta, kullanıcı..."
+                  className="pl-8 pr-3 py-1.5 border border-slate-300 rounded bg-white w-72"
                 />
               </div>
 
@@ -1162,10 +1472,44 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                           </span>
                         </td>
                         <td className="py-2.5 px-2">
-                          <div className="font-bold text-slate-900">{lic.customerName || '—'}</div>
-                          <div className="text-[10px] font-mono text-slate-500">
-                            {lic.boundUsername ? `@${lic.boundUsername}` : 'Henüz atanmadı'}
+                          <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <span>{lic.customerName || lic.boundBusinessName || '—'}</span>
+                            {lic.isIsolatedTenant && (
+                              <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9px] font-mono font-bold">
+                                İzole DB
+                              </span>
+                            )}
+                            {lic.boundPlatform && (
+                              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-300 text-[9px] font-mono">
+                                {lic.boundPlatform}
+                              </span>
+                            )}
                           </div>
+                          <div className="text-[10px] font-mono text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
+                            {lic.boundUsername ? (
+                              <>
+                                <span className="font-bold text-slate-800">@{lic.boundUsername}</span>
+                                {lic.boundUserFullName && <span>({lic.boundUserFullName})</span>}
+                                {lic.boundUserLockedUntil && lic.boundUserLockedUntil > Date.now() && (
+                                  <span className="px-1.5 rounded bg-red-100 text-red-800 border border-red-300 font-sans font-bold">
+                                    Kilitli
+                                  </span>
+                                )}
+                                {lic.boundUserIsActive === false && (
+                                  <span className="px-1.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-sans font-bold">
+                                    Pasif
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-slate-400">Hesap atanmadı (Düzenle ile ekleyin)</span>
+                            )}
+                          </div>
+                          {(lic.contactPhone || lic.contactEmail) && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              {[lic.contactPhone, lic.contactEmail].filter(Boolean).join(' • ')}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-center font-mono font-bold">
                           <span className={lic.activationCount >= lic.maxActivations ? 'text-amber-700' : 'text-emerald-700'}>
@@ -1534,6 +1878,30 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                       >
                         Kilitli Kullanıcı Girişlerini Aç
                       </button>
+                      <button
+                        type="button"
+                        disabled={remoteBusy || selectedRemoteDetail.scope !== 'full_assisted'}
+                        onClick={() => handleExecuteRemoteCommand('diagnose_and_reset_hardware')}
+                        className="px-3 py-1.5 rounded bg-cyan-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        Donanım Teşhis &amp; Sıfırla
+                      </button>
+                      <button
+                        type="button"
+                        disabled={remoteBusy || selectedRemoteDetail.scope !== 'full_assisted'}
+                        onClick={() => handleExecuteRemoteCommand('sync_catalog_and_prices')}
+                        className="px-3 py-1.5 rounded bg-violet-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        Katalog &amp; Fiyat Senkronize Et
+                      </button>
+                      <button
+                        type="button"
+                        disabled={remoteBusy || selectedRemoteDetail.scope !== 'full_assisted'}
+                        onClick={() => handleExecuteRemoteCommand('trigger_remote_update')}
+                        className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        Güncelleme Bildirimi Gönder
+                      </button>
                     </div>
 
                     {/* Send Support Notice */}
@@ -1646,6 +2014,194 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
                 </div>
               </div>
             )}
+          </section>
+        )}
+
+        {/* TAB: SYSTEM HEALTH, LOCAL DB, SECTOR ISOLATION & FULL CONTROL */}
+        {activeTab === 'system' && (
+          <section className="space-y-4">
+            <div className="bg-white border border-slate-300 rounded-md p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-black text-slate-900">
+                    Sistem Sağlığı, Yerel SQLite Veritabanı ve Sektör İzolasyonu
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    Tüm veritabanı, kullanıcı kilitleri, donanım durumları ve güncellemeleri tek panelden kontrol edin.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={systemBusy}
+                  onClick={loadSystemOverview}
+                  className="px-3 py-1.5 rounded bg-slate-900 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {systemBusy ? 'Kontrol Ediliyor...' : 'Canlı Yenile'}
+                </button>
+              </div>
+
+              {systemActionResult && (
+                <div className="p-2.5 rounded bg-emerald-50 border border-emerald-400 text-emerald-950 text-xs font-bold">
+                  {systemActionResult}
+                </div>
+              )}
+
+              {systemOverview ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                    <div className={`p-2.5 rounded border ${systemOverview.healthy ? 'bg-emerald-50 border-emerald-300' : 'bg-red-50 border-red-300'}`}>
+                      <div className="text-[10px] font-bold text-slate-600">SQLite Bütünlük</div>
+                      <div className="font-black text-sm font-mono uppercase">{systemOverview.integrity}</div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Aktif Ürün</div>
+                      <div className="font-black text-sm font-mono">{systemOverview.counts?.products ?? 0}</div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Kategori</div>
+                      <div className="font-black text-sm font-mono">{systemOverview.counts?.categories ?? 0}</div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Satış Kaydı</div>
+                      <div className="font-black text-sm font-mono">{systemOverview.counts?.sales ?? 0}</div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">İzole İşletme</div>
+                      <div className="font-black text-sm font-mono">{systemOverview.counts?.isolatedTenants ?? 0}</div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Sürüm</div>
+                      <div className="font-black text-sm font-mono">v {systemOverview.appVersion}</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Aktif Kullanıcı / Kilitli</div>
+                      <div className="font-black font-mono">
+                        {systemOverview.counts?.users ?? 0} /{' '}
+                        <span className={(systemOverview.counts?.lockedUsers ?? 0) > 0 ? 'text-red-700' : 'text-emerald-700'}>
+                          {systemOverview.counts?.lockedUsers ?? 0}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Donanım / Terazi</div>
+                      <div className="font-black font-mono">
+                        {systemOverview.counts?.hardwareDevices ?? 0} / {systemOverview.counts?.scaleProfiles ?? 0}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-slate-50 border-slate-200">
+                      <div className="text-[10px] font-bold text-slate-600">Terazi / İş Hatası</div>
+                      <div className="font-black font-mono">
+                        {systemOverview.counts?.scaleErrors ?? 0} / {systemOverview.counts?.stuckScraperJobs ?? 0}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded border bg-sky-50 border-sky-200">
+                      <div className="text-[10px] font-bold text-sky-800">Güncelleme Merkezi</div>
+                      <div className="font-black text-sky-950">
+                        {systemOverview.update?.updateAvailable
+                          ? `Yeni: v ${systemOverview.update.latestVersion}`
+                          : `Güncel (v ${systemOverview.update?.currentVersion || systemOverview.appVersion})`}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Full-Control Repair Buttons */}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('integrity_check', 'SQLite Bütünlük Testi')}
+                      className="px-3 py-1.5 rounded bg-slate-900 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      SQLite Bütünlük Testi
+                    </button>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('create_backup', 'Şifreli Yedek')}
+                      className="px-3 py-1.5 rounded bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Şifreli Güvenlik Yedeği Al
+                    </button>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('reset_hardware_states', 'Donanım Sıfırlama')}
+                      className="px-3 py-1.5 rounded bg-cyan-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Donanım &amp; Terazi Hatalarını Sıfırla
+                    </button>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('reset_stuck_jobs', 'Takılan İş Temizleme')}
+                      className="px-3 py-1.5 rounded bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Takılan İşleri Temizle
+                    </button>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('unlock_all_users', 'Kilit Açma')}
+                      className="px-3 py-1.5 rounded bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Tüm Kullanıcı Kilitlerini Aç
+                    </button>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      onClick={() => handleRunSystemAction('check_updates', 'Güncelleme Kontrolü')}
+                      className="px-3 py-1.5 rounded bg-sky-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Güncellemeleri Sessiz Kontrol Et
+                    </button>
+                  </div>
+
+                  {/* Sector Isolation Breakdown + Registered Businesses */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+                    <div className="border border-slate-200 rounded p-3 space-y-2">
+                      <div className="text-xs font-black text-slate-900">Sektör Bazlı Ürün Ayrımı</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(systemOverview.sectorBreakdown || []).map((s: any) => (
+                          <span
+                            key={s.sectorKey}
+                            className="px-2.5 py-1 rounded bg-slate-100 border border-slate-300 text-[11px] font-bold font-mono text-slate-900"
+                          >
+                            {s.sectorKey}: {s.productCount}
+                          </span>
+                        ))}
+                        {(systemOverview.sectorBreakdown || []).length === 0 && (
+                          <span className="text-xs text-slate-500 italic">Henüz aktif ürün yok.</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="border border-slate-200 rounded p-3 space-y-2">
+                      <div className="text-xs font-black text-slate-900">Kayıtlı İşletmeler &amp; Sektörler</div>
+                      <div className="space-y-1 max-h-40 overflow-y-auto text-[11px]">
+                        {(systemOverview.businesses || []).map((b: any) => (
+                          <div
+                            key={b.id}
+                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-slate-50 border border-slate-200"
+                          >
+                            <div className="font-bold text-slate-900 truncate">
+                              {b.name} <span className="text-slate-500 font-mono">({b.primarySector})</span>
+                            </div>
+                            <div className="font-mono text-slate-700 shrink-0">
+                              {b.productsCount} ürün · {b.salesCount} satış
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 py-4">Sistem özeti yükleniyor...</div>
+              )}
+            </div>
           </section>
         )}
 
@@ -1801,104 +2357,419 @@ export const AdminLicenseConsole: React.FC<AdminLicenseConsoleProps> = ({ render
         )}
       </main>
 
-      {/* Edit Modal */}
+      {/* Full License & Customer Account Edit Modal */}
       {editingLicense && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md bg-white border border-slate-400 rounded-md shadow-2xl p-5 space-y-3 text-xs"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-slate-400 rounded-md shadow-2xl p-5 space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <h3 className="text-sm font-black text-slate-900">Lisans Düzenle ({editingLicense.keyHint})</h3>
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <span>Lisans &amp; Müşteri Hesabı Düzenle</span>
+                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 border border-slate-300">
+                    {editingLicense.keyHint}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Firma bilgileri, lisans durumu, müşteri kullanıcı adı, şifre sıfırlama ve bağlı cihazları tek ekrandan yönetin.
+                  {editingLicense.isIsolatedTenant && editingLicense.boundBusinessId && (
+                    <span className="ml-1 font-mono text-indigo-700 font-bold">
+                      (Kiracı: {editingLicense.boundBusinessId})
+                    </span>
+                  )}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setEditingLicense(null)}
-                className="text-slate-500 hover:text-slate-800 font-bold cursor-pointer"
+                className="text-slate-500 hover:text-slate-800 font-bold cursor-pointer px-2 py-1"
               >
                 Kapat
               </button>
             </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Müşteri / Firma Adı</label>
-              <input
-                type="text"
-                value={editForm.customerName}
-                onChange={(e) => setEditForm((p) => ({ ...p, customerName: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
-              />
-            </div>
+            {/* Section 1: License & Company Info */}
+            <div className="space-y-2.5 border border-slate-200 rounded-md p-3.5 bg-slate-50/70">
+              <div className="font-black text-slate-800 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+                <span>1. Lisans &amp; Firma Bilgileri</span>
+              </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Paket</label>
-                <select
-                  value={editForm.plan}
-                  onChange={(e) => setEditForm((p) => ({ ...p, plan: e.target.value as any }))}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-bold"
-                >
-                  <option value="ENTERPRISE_22">Enterprise 22</option>
-                  <option value="PRO_MULTI">PRO Çoklu</option>
-                  <option value="PRO_SINGLE">PRO Tek</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Lisans Durumu</label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) => setEditForm((p) => ({ ...p, status: e.target.value as any }))}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-bold"
+                  >
+                    <option value="available">Kullanıma Hazır</option>
+                    <option value="active">Aktif</option>
+                    <option value="suspended">Askıda</option>
+                    <option value="revoked">İptal Edildi</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Paket</label>
+                  <select
+                    value={editForm.plan}
+                    onChange={(e) => setEditForm((p) => ({ ...p, plan: e.target.value as any }))}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-bold"
+                  >
+                    <option value="ENTERPRISE_22">Enterprise 22 Sektör</option>
+                    <option value="PRO_MULTI">PRO Çoklu Şube</option>
+                    <option value="PRO_SINGLE">PRO Tek Kasa</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Maks. Cihaz Kotası</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={editForm.maxActivations}
+                    onChange={(e) => setEditForm((p) => ({ ...p, maxActivations: Number(e.target.value) || 1 }))}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Müşteri / Firma Adı</label>
+                  <input
+                    type="text"
+                    value={editForm.customerName}
+                    onChange={(e) => setEditForm((p) => ({ ...p, customerName: e.target.value }))}
+                    placeholder="Örn: Yılmaz Market"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Telefon</label>
+                  <input
+                    type="text"
+                    value={editForm.contactPhone}
+                    onChange={(e) => setEditForm((p) => ({ ...p, contactPhone: e.target.value }))}
+                    placeholder="05xx xxx xx xx"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">E-posta</label>
+                  <input
+                    type="email"
+                    value={editForm.contactEmail}
+                    onChange={(e) => setEditForm((p) => ({ ...p, contactEmail: e.target.value }))}
+                    placeholder="musteri@firma.com"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Bitiş Tarihi (Boş bırakılırsa süresiz)</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="date"
+                      value={editForm.expiresDate}
+                      onChange={(e) => setEditForm((p) => ({ ...p, expiresDate: e.target.value }))}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditForm((p) => ({
+                          ...p,
+                          expiresDate: new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10),
+                        }))
+                      }
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 font-bold text-[10px] cursor-pointer"
+                    >
+                      +30g
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditForm((p) => ({
+                          ...p,
+                          expiresDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
+                        }))
+                      }
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 font-bold text-[10px] cursor-pointer"
+                    >
+                      +1 Yıl
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditForm((p) => ({ ...p, expiresDate: '' }))}
+                      className="px-2 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 font-bold text-[10px] cursor-pointer"
+                    >
+                      Süresiz
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Askıya Alma Nedeni</label>
+                  <input
+                    type="text"
+                    value={editForm.suspendedReason}
+                    onChange={(e) => setEditForm((p) => ({ ...p, suspendedReason: e.target.value }))}
+                    placeholder="Sadece askıdaysa açıklama girin"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Maks. Cihaz</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={editForm.maxActivations}
-                  onChange={(e) => setEditForm((p) => ({ ...p, maxActivations: Number(e.target.value) || 1 }))}
-                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                <label className="block font-bold text-slate-700 mb-1">Yönetici Notları</label>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm((p) => ({ ...p, notes: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Bitiş Tarihi (Boş bırakılırsa süresiz)</label>
-              <input
-                type="date"
-                value={editForm.expiresDate}
-                onChange={(e) => setEditForm((p) => ({ ...p, expiresDate: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
-              />
+            {/* Section 2: Customer Account Credentials */}
+            <div className="space-y-2.5 border border-sky-300 rounded-md p-3.5 bg-sky-50/60">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-sky-950 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-700" />
+                  <span>2. Müşteri Hesabı (Kullanıcı Adı &amp; Şifre)</span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded border text-[10px] font-extrabold ${
+                    editingLicense.boundUserId
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : 'bg-amber-100 text-amber-900 border-amber-300'
+                  }`}
+                >
+                  {editingLicense.boundUserId
+                    ? `Bağlı Hesap: @${editingLicense.boundUsername}`
+                    : 'Hesap Yok — Kaydederken Oluşturulacak'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Kullanıcı Adı {!editingLicense.boundUserId && '(Yeni hesap için gerekli)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.username}
+                    onChange={(e) => setEditForm((p) => ({ ...p, username: e.target.value }))}
+                    placeholder="örn: ahmetmarket"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Ad Soyad / Yetkili</label>
+                  <input
+                    type="text"
+                    value={editForm.fullName}
+                    onChange={(e) => setEditForm((p) => ({ ...p, fullName: e.target.value }))}
+                    placeholder="örn: Ahmet Yılmaz"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Yetki Rolü</label>
+                  <select
+                    value={editForm.role}
+                    onChange={(e) => setEditForm((p) => ({ ...p, role: e.target.value as ManagedUserRole }))}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white font-bold"
+                  >
+                    {Object.entries(ROLE_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {editingLicense.boundUserId ? 'Yeni Şifre (Değiştirmek istemiyorsanız boş bırakın)' : 'Şifre (En az 6 karakter)'}
+                  </label>
+                  <div className="flex gap-1">
+                    <input
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editForm.password}
+                      onChange={(e) => setEditForm((p) => ({ ...p, password: e.target.value }))}
+                      placeholder={editingLicense.boundUserId ? 'Şifre sıfırla...' : '••••••'}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((v) => !v)}
+                      className="px-2 border border-slate-300 rounded bg-white hover:bg-slate-100 cursor-pointer"
+                      title="Göster / Gizle"
+                    >
+                      {showEditPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pw = generateStrongCustomerPassword(12);
+                        setEditForm((p) => ({ ...p, password: pw }));
+                        setShowEditPassword(true);
+                      }}
+                      className="px-2 rounded bg-slate-900 text-white font-bold text-[10px] whitespace-nowrap cursor-pointer"
+                      title="Güçlü rastgele şifre üret"
+                    >
+                      Üret
+                    </button>
+                    {editForm.password && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyKey(editForm.password)}
+                        className="px-2 border border-slate-300 rounded bg-white hover:bg-slate-100 cursor-pointer"
+                        title="Şifreyi kopyala"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {editingLicense.isIsolatedTenant && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    İzole İşletme Adı (Müşterinin kendi veritabanında güncellenir)
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.businessName}
+                    onChange={(e) => setEditForm((p) => ({ ...p, businessName: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.isActive}
+                    onChange={(e) => setEditForm((p) => ({ ...p, isActive: e.target.checked }))}
+                  />
+                  <span>Müşteri hesabı aktif (girişe izin ver)</span>
+                </label>
+
+                {editingLicense.boundUserId &&
+                  ((editingLicense.boundUserLockedUntil && editingLicense.boundUserLockedUntil > Date.now()) ||
+                    editingLicense.boundUserFailedAttempts > 0) && (
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-100 border border-amber-400 text-amber-900 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editForm.unlockAccount}
+                        onChange={(e) => setEditForm((p) => ({ ...p, unlockAccount: e.target.checked }))}
+                      />
+                      <span>
+                        Hesap Kilidini Aç (Hatalı deneme: {editingLicense.boundUserFailedAttempts})
+                      </span>
+                    </label>
+                  )}
+              </div>
+
+              <div className="text-[10px] text-slate-600 bg-white/80 border border-sky-200 rounded px-2.5 py-1.5">
+                Şifreler sunucuda tek yönlü güvenli özet (scrypt) ile saklanır; eski şifre okunamaz, buradan yalnızca yeni şifre tanımlanabilir. Şifre sıfırlandığında müşterinin eski oturumları anında sonlandırılır.
+              </div>
             </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Askıya Alma Nedeni</label>
-              <input
-                type="text"
-                value={editForm.suspendedReason}
-                onChange={(e) => setEditForm((p) => ({ ...p, suspendedReason: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
-              />
+            {/* Section 3: Bound Devices */}
+            <div className="space-y-2 border border-slate-200 rounded-md p-3.5 bg-slate-50/70">
+              <div className="flex items-center justify-between">
+                <div className="font-black text-slate-800 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                  <Laptop className="w-3.5 h-3.5 text-slate-600" />
+                  <span>
+                    3. Bağlı Cihazlar ({editingLicense.activationCount} / {editingLicense.maxActivations})
+                  </span>
+                </div>
+                {editingLicense.bindings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleUnbindDevice(editingLicense.id);
+                      setEditingLicense((prev) =>
+                        prev ? { ...prev, bindings: [], activationCount: 0 } : null
+                      );
+                    }}
+                    className="px-2 py-1 rounded bg-red-700 hover:bg-red-800 text-white text-[10px] font-bold cursor-pointer"
+                  >
+                    Tüm Cihazları Sıfırla
+                  </button>
+                )}
+              </div>
+
+              {editingLicense.bindings.length === 0 ? (
+                <div className="text-[11px] text-slate-500 italic">Bu lisansa bağlı cihaz kaydı yok.</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {editingLicense.bindings.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 bg-white border border-slate-300 rounded px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div>
+                        <span className="font-bold text-slate-900">
+                          {b.device_name || 'Bilinmeyen Cihaz'} ({b.os_platform || '?'} / {b.os_arch || '?'})
+                        </span>
+                        <span className="ml-2 font-mono text-[10px] text-slate-500">
+                          FP: {b.machine_fingerprint.slice(0, 14)}...
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await handleUnbindDevice(editingLicense.id, b.id);
+                          setEditingLicense((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  bindings: prev.bindings.filter((x) => x.id !== b.id),
+                                  activationCount: Math.max(0, prev.activationCount - 1),
+                                }
+                              : null
+                          );
+                        }}
+                        className="p-1 rounded border border-red-200 hover:bg-red-50 text-red-700 cursor-pointer"
+                        title="Cihazı ayır"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Notlar</label>
-              <textarea
-                rows={2}
-                value={editForm.notes}
-                onChange={(e) => setEditForm((p) => ({ ...p, notes: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setEditingLicense(null)}
-                className="px-3 py-1.5 border border-slate-300 rounded font-bold cursor-pointer"
+                className="px-3.5 py-2 border border-slate-300 rounded font-bold cursor-pointer"
               >
                 İptal
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 bg-slate-900 text-white rounded font-black cursor-pointer"
+                disabled={editSaving}
+                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded font-black cursor-pointer"
               >
-                Değişiklikleri Kaydet
+                {editSaving ? 'Kaydediliyor...' : 'Tüm Değişiklikleri Kaydet'}
               </button>
             </div>
           </form>

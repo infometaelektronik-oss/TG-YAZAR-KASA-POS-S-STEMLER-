@@ -48,6 +48,9 @@ import {
   restoreDatabaseBackup,
 } from './db/backup.ts';
 import { isBlockedHardwareAddress } from './hardwareBridge.ts';
+import { isPrivateOrReservedIp, safeFetchNoSsrf } from './scraper/security.ts';
+import { saveZReportToDb } from './pos/salesService.ts';
+import { buildAccountingExport } from './pos/retailExtensionsService.ts';
 
 let tempRoot: string;
 
@@ -476,7 +479,232 @@ test('Live HTTP PoC: sales price/tender tampering, scraper unauthenticated acces
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(authScraper.status, 200);
+
+    // 7. CORS headers must never emit wildcard '*' or echo untrusted third-party origins
+    const evilCors = await fetch(`${baseUrl}/api/auth/status`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(evilCors.headers.get('access-control-allow-origin'), null);
+
+    const localCors = await fetch(`${baseUrl}/api/auth/status`, {
+      headers: { Origin: 'http://localhost:3000' },
+    });
+    assert.equal(localCors.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+
+    // 8. Cashier RBAC blocks scale price overrides, hardware edits, control server changes, accounting exports, and anomaly dismissal
+    const cashierQuickPrice = await fetch(`${baseUrl}/api/hardware/scales/quick-price`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cashierToken}` },
+      body: JSON.stringify({ updates: [{ productId: prod.id, price: 0.5 }] }),
+    });
+    assert.equal(cashierQuickPrice.status, 403);
+
+    const cashierControlUrl = await fetch(`${baseUrl}/api/support/control-server`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cashierToken}` },
+      body: JSON.stringify({ controlServerUrl: 'https://support.example.com' }),
+    });
+    assert.equal(cashierControlUrl.status, 403);
+
+    const cashierAccounting = await fetch(`${baseUrl}/api/reports/accounting-export?format=csv`, {
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
+    assert.equal(cashierAccounting.status, 403);
+
+    db.prepare(
+      `INSERT OR REPLACE INTO anomaly_events (id, business_id, event_type, severity, amount, status, created_at)
+       VALUES ('anom-rbac-1', 'biz-default', 'void_burst', 'warning', 50, 'open', ?)`
+    ).run(now);
+    const cashierDismissAnom = await fetch(`${baseUrl}/api/security/anomalies/anom-rbac-1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cashierToken}` },
+      body: JSON.stringify({ status: 'dismissed' }),
+    });
+    assert.equal(cashierDismissAnom.status, 403);
+
+    // 9. GET /api/license/audit must only return licenses bound to caller's business_id
+    issueSyntheticLicenseForTesting({
+      plan: 'STANDARD',
+      activateFor: {
+        userId: 'usr-other-biz',
+        username: 'other_biz_user',
+        businessId: 'biz-other',
+      },
+    });
+    const licAuditRes = await fetch(`${baseUrl}/api/license/audit`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(licAuditRes.status, 200);
+    const licAuditJson = (await licAuditRes.json()) as { licenses: Array<{ bound_business_id: string }> };
+    assert.ok(licAuditJson.licenses.length >= 1);
+    assert.equal(
+      licAuditJson.licenses.some((l) => l.bound_business_id !== 'biz-default'),
+      false
+    );
+
+    // 10. Foreign scale profile overwrite attempt rejected (403)
+    db.prepare(
+      `INSERT OR REPLACE INTO scale_plu_profiles (id, business_id, name, brand, model, connection_type, ip_address, tcp_port, protocol, is_active, created_at, updated_at)
+       VALUES ('scl-foreign-999', 'biz-other', 'Yabancı Terazi', 'CAS', 'CL5000', 'ethernet_tcp', '192.168.1.90', 4001, 'CAS', 1, ?, ?)`
+    ).run(now, now);
+    const foreignScalePut = await fetch(`${baseUrl}/api/hardware/scales/scl-foreign-999`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: 'Ele Geçirilen Terazi',
+        brand: 'CAS',
+        model: 'CL5000',
+        connectionType: 'ethernet_tcp',
+        ipAddress: '192.168.1.91',
+        tcpPort: 4001,
+        protocol: 'CAS',
+      }),
+    });
+    assert.equal(foreignScalePut.status, 403);
+
+    // 11. Control server URL validation rejects non-HTTPS & metadata/internal targets
+    const badControlHttp = await fetch(`${baseUrl}/api/support/control-server`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ controlServerUrl: 'http://support.example.com' }),
+    });
+    assert.equal(badControlHttp.status, 400);
+
+    const badControlMetadata = await fetch(`${baseUrl}/api/support/control-server`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ controlServerUrl: 'https://169.254.169.254' }),
+    });
+    assert.equal(badControlMetadata.status, 400);
+
+    // 12. Remote agent endpoints require per-session token and block cross-session hijack/revocation
+    const unauthSync = await fetch(`${baseUrl}/api/remote-agent/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionCode: 'TG-SUP-NOAUTH', businessId: 'biz-default', expiresAt: now + 60_000, diagnostics: {} }),
+    });
+    assert.equal(unauthSync.status, 401);
+
+    const unauthRevoke = await fetch(`${baseUrl}/api/remote-agent/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionCode: 'TG-SUP-NOAUTH' }),
+    });
+    assert.equal(unauthRevoke.status, 401);
+
+    const createdSessRes = await fetch(`${baseUrl}/api/support/remote-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ scope: 'read_diagnostics', durationMinutes: 30 }),
+    });
+    assert.equal(createdSessRes.status, 201);
+    const createdSess = (await createdSessRes.json()) as Record<string, any>;
+    assert.equal(createdSess.agent_token_hash, undefined);
+    assert.equal(createdSess.agent_token_enc, undefined);
+
+    const wrongToken = 'wrong-token-0123456789abcdef0123456789';
+    const hijackLocalSess = await fetch(`${baseUrl}/api/remote-agent/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-Agent-Token': wrongToken },
+      body: JSON.stringify({
+        sessionCode: createdSess.session_code,
+        businessId: 'biz-default',
+        scope: 'read_diagnostics',
+        expiresAt: now + 120_000,
+        diagnostics: {},
+      }),
+    });
+    assert.equal(hijackLocalSess.status, 403);
+
+    const validRemoteToken = 'valid-agent-token-0123456789abcdef0123';
+    const agentSyncOk = await fetch(`${baseUrl}/api/remote-agent/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-Agent-Token': validRemoteToken },
+      body: JSON.stringify({
+        sessionCode: 'TG-SUP-TOKTEST1',
+        businessId: 'biz-default',
+        scope: 'read_diagnostics',
+        expiresAt: now + 120_000,
+        diagnostics: { host: { platform: 'linux' } },
+      }),
+    });
+    assert.equal(agentSyncOk.status, 200);
+
+    const revokeWrongToken = await fetch(`${baseUrl}/api/remote-agent/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-Agent-Token': wrongToken },
+      body: JSON.stringify({ sessionCode: 'TG-SUP-TOKTEST1' }),
+    });
+    assert.equal(revokeWrongToken.status, 403);
+
+    const revokeRightToken = await fetch(`${baseUrl}/api/remote-agent/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-Agent-Token': validRemoteToken },
+      body: JSON.stringify({ sessionCode: 'TG-SUP-TOKTEST1' }),
+    });
+    assert.equal(revokeRightToken.status, 200);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('Outbound URL guard blocks hex IPv6-mapped IPs and redirects, Z-report foreign overwrite fails, and CSV export neutralizes formulas', async () => {
+  for (const addr of ['::ffff:7f00:1', '::ffff:169.254.169.254', '[::ffff:a9fe:a9fe]', '100.100.100.200', '100.64.0.1']) {
+    assert.equal(isPrivateOrReservedIp(addr), true, `Expected ${addr} to be blocked`);
+  }
+  assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+
+  await assert.rejects(() => safeFetchNoSsrf('https://user:pass@8.8.8.8/feed.json'));
+
+  const origFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = (async () => {
+    fetchCount++;
+    return new Response(null, {
+      status: 302,
+      headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+    });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(() => safeFetchNoSsrf('https://8.8.8.8/public-feed.json'));
+    assert.equal(fetchCount, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const db = getDb();
+  const now = Date.now();
+  db.prepare(
+    `INSERT OR REPLACE INTO z_reports (id, business_id, report_number, start_time, end_time, payload_json, cashier, created_at)
+     VALUES ('zr-foreign-1', 'biz-other', 'Z-999', ?, ?, '{}', 'other_admin', ?)`
+  ).run(now - 3600_000, now, now);
+  assert.throws(() =>
+    saveZReportToDb('biz-default', {
+      id: 'zr-foreign-1',
+      reportNumber: 999,
+      startTime: now - 3600_000,
+      endTime: now,
+      totalSalesCount: 2,
+      grossSales: 200,
+      discountTotal: 0,
+      netSales: 200,
+      vatBreakdown: [],
+      cashTotal: 200,
+      cardTotal: 0,
+      creditTotal: 0,
+      cancelledCount: 0,
+      cancelledTotal: 0,
+      cashInDrawerExpected: 200,
+      cashier: 'attacker',
+      createdAt: now,
+    })
+  );
+
+  db.prepare(
+    `INSERT OR REPLACE INTO expenses (id, business_id, title, category, amount, payment_method, expense_date, created_by, created_at)
+     VALUES ('exp-csv-inj', 'biz-default', '=CMD("calc")', 'genel', 50, 'cash', '2026-12-16', 'usr-sec-admin', ?)`
+  ).run(now);
+  const csvOut = buildAccountingExport('biz-default', 'csv');
+  assert.ok(csvOut.body.includes("'=CMD"));
+  assert.equal(csvOut.body.includes('\nGIDER,exp-csv-inj,2026-12-16,=CMD'), false);
 });

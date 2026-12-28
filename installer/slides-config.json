@@ -1,0 +1,32 @@
+{
+  "slides": [
+    {
+      "id": "satis_ekrani",
+      "slotLabel": "Satış Ekranı",
+      "title": "",
+      "description": "",
+      "imagePath": ""
+    },
+    {
+      "id": "urun_ekleme",
+      "slotLabel": "Ürün Ekleme",
+      "title": "",
+      "description": "",
+      "imagePath": ""
+    },
+    {
+      "id": "barkod_okuma",
+      "slotLabel": "Barkod Okuma",
+      "title": "",
+      "description": "",
+      "imagePath": ""
+    },
+    {
+      "id": "raporlar",
+      "slotLabel": "Raporlar",
+      "title": "",
+      "description": "",
+      "imagePath": ""
+    }
+  ]
+}

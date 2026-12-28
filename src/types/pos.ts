@@ -29,6 +29,15 @@ export interface Product {
   hasSerialImei?: boolean;
   hasLotTracking?: boolean;
   unitConversions?: { packSize?: number; boxSize?: number; packBarcode?: string; boxBarcode?: string };
+  updatedAt?: number;
+  confidenceScore?: number;
+  productSource?: 'stock_card' | 'scraped' | 'manual';
+  priorityRank?: number;
+  scrapedPrice?: number | null;
+  scrapedCostPrice?: number | null;
+  scrapedSourceName?: string | null;
+  scrapedSourceCount?: number;
+  scrapedLastCheckedAt?: number | null;
 }
 
 export interface CartItem {
@@ -376,23 +385,82 @@ export interface BusinessProfileState {
   featureFlags?: Record<string, boolean>;
 }
 
+export interface DesktopDisplayInfo {
+  id: number;
+  label: string;
+  isPrimary: boolean;
+  isMainWindowDisplay: boolean;
+  isCustomerWindowDisplay: boolean;
+  bounds: { x: number; y: number; width: number; height: number };
+  scaleFactor: number;
+}
+
+export interface DesktopCustomerDisplayStatus {
+  isDesktop: boolean;
+  autoOpen: boolean;
+  preferredDisplayId: number | null;
+  active: boolean;
+  activeDisplayId: number | null;
+  secondaryCount: number;
+  displays: DesktopDisplayInfo[];
+}
+
 export interface DesktopPlatformInfo {
   isDesktop: boolean;
+  isDesktopApp?: boolean;
   platform: string;
   arch: string;
   appVersion: string;
+  version?: string;
   electronVersion?: string;
+  dataDir?: string;
+  logsDir?: string;
+  port?: number;
+}
+
+export interface DesktopAutoUpdateEvent {
+  phase: 'checking' | 'available' | 'up_to_date' | 'downloading' | 'downloaded' | 'error';
+  version?: string;
+  currentVersion?: string;
+  releaseName?: string;
+  releaseNotes?: string;
+  percent?: number;
+  message?: string;
+  detail?: string;
+  timestamp?: number;
 }
 
 declare global {
   interface Window {
     tgDesktop?: {
       isDesktop: boolean;
+      isDesktopApp?: boolean;
       platform: string;
       arch: string;
       appVersion: string;
       restartApp: () => Promise<{ ok: boolean }>;
+      relaunch?: () => Promise<void>;
+      retryBoot?: () => Promise<{ ok: boolean; error?: string }>;
+      openDataDir?: () => Promise<{ ok: boolean; path: string }>;
+      openLogsDir?: () => Promise<{ ok: boolean; path: string }>;
+      launchStagedInstaller?: (stagedFilePath: string) => Promise<{ ok: boolean; error?: string }>;
+      updaterCheck?: () => Promise<{ ok: boolean; version?: string; phase?: string; message?: string; error?: string }>;
+      updaterDownload?: () => Promise<{ ok: boolean; error?: string }>;
+      updaterInstall?: () => Promise<{ ok: boolean; error?: string }>;
+      onAutoUpdateEvent?: (callback: (payload: DesktopAutoUpdateEvent) => void) => () => void;
       getPlatformInfo: () => Promise<DesktopPlatformInfo>;
+      getInfo?: () => Promise<DesktopPlatformInfo>;
+      getCustomerDisplayStatus?: () => Promise<DesktopCustomerDisplayStatus>;
+      openCustomerDisplay?: (opts?: { displayId?: number | null; forceIfSingle?: boolean }) => Promise<{
+        ok: boolean;
+        reason?: string;
+        activeDisplayId?: number | null;
+        displayCount?: number;
+      }>;
+      closeCustomerDisplay?: () => Promise<{ ok: boolean }>;
+      setCustomerDisplayConfig?: (cfg: { autoOpen?: boolean; preferredDisplayId?: number | null }) => Promise<DesktopCustomerDisplayStatus>;
+      syncCustomerDisplay?: (payload: any) => void;
+      onCustomerDisplayUpdate?: (callback: (payload: any) => void) => () => void;
     };
   }
 }

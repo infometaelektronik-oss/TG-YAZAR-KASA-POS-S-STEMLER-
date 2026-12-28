@@ -59,6 +59,7 @@ function openSqliteFile(targetPath: string): DatabaseSync {
     }
   }
   const conn = new DatabaseSync(targetPath);
+  conn.exec('PRAGMA busy_timeout = 5000;');
   conn.exec('PRAGMA foreign_keys = ON;');
   if (targetPath !== ':memory:') {
     conn.exec('PRAGMA journal_mode = WAL;');

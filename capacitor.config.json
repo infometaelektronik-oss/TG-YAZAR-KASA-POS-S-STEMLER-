@@ -1,0 +1,15 @@
+{
+  "appId": "com.tgpos.yazarkasa",
+  "appName": "TG POS Yazar Kasa",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "backgroundColor": "#030a18"
+  }
+}

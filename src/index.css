@@ -239,3 +239,337 @@
   }
 }
 
+/* TG POS Glowing Midnight Navy Settings Theme — applies cleanly to all 21 inner Settings modules */
+.tg-settings-dark {
+  color: #e2e8f0;
+}
+
+/* Card & container surfaces */
+.tg-settings-dark .bg-white {
+  background-color: #061634 !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(56, 189, 248, 0.34) !important;
+  border-radius: 0.75rem !important;
+  box-shadow: 0 0 18px rgba(14, 165, 233, 0.08), inset 0 1px 0 rgba(56, 189, 248, 0.14);
+}
+
+.tg-settings-dark .bg-slate-50,
+.tg-settings-dark .bg-slate-100 {
+  background-color: #041028 !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+  border-radius: 0.6rem !important;
+}
+
+.tg-settings-dark .bg-slate-200 {
+  background-color: #0a2048 !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(56, 189, 248, 0.36) !important;
+}
+
+/* Semantic notice/highlight surfaces */
+.tg-settings-dark .bg-amber-50,
+.tg-settings-dark .bg-amber-100 {
+  background-color: rgba(120, 53, 15, 0.38) !important;
+  border-color: rgba(251, 191, 36, 0.48) !important;
+  color: #fef3c7 !important;
+  border-radius: 0.65rem !important;
+}
+
+.tg-settings-dark .bg-emerald-50,
+.tg-settings-dark .bg-emerald-100 {
+  background-color: rgba(6, 78, 59, 0.42) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  color: #d1fae5 !important;
+  border-radius: 0.65rem !important;
+}
+
+.tg-settings-dark .bg-sky-50,
+.tg-settings-dark .bg-sky-100,
+.tg-settings-dark .bg-blue-50,
+.tg-settings-dark .bg-blue-100,
+.tg-settings-dark .bg-indigo-50,
+.tg-settings-dark .bg-indigo-100 {
+  background-color: rgba(12, 74, 110, 0.42) !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  color: #e0f2fe !important;
+  border-radius: 0.65rem !important;
+}
+
+.tg-settings-dark .bg-purple-50,
+.tg-settings-dark .bg-purple-100 {
+  background-color: rgba(88, 28, 135, 0.4) !important;
+  border-color: rgba(192, 132, 252, 0.42) !important;
+  color: #f3e8ff !important;
+  border-radius: 0.65rem !important;
+}
+
+.tg-settings-dark .bg-red-50,
+.tg-settings-dark .bg-red-100,
+.tg-settings-dark .bg-rose-50,
+.tg-settings-dark .bg-rose-100 {
+  background-color: rgba(127, 29, 29, 0.42) !important;
+  border-color: rgba(248, 113, 113, 0.48) !important;
+  color: #fee2e2 !important;
+  border-radius: 0.65rem !important;
+}
+
+/* Borders & dividers */
+.tg-settings-dark .border-slate-200,
+.tg-settings-dark .border-slate-300,
+.tg-settings-dark .border-slate-400 {
+  border-color: rgba(56, 189, 248, 0.28) !important;
+}
+
+.tg-settings-dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+.tg-settings-dark .divide-slate-300 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(56, 189, 248, 0.22) !important;
+}
+
+/* Crisp light typography on dark navy */
+.tg-settings-dark .text-slate-950,
+.tg-settings-dark .text-slate-900,
+.tg-settings-dark .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+.tg-settings-dark .text-slate-700,
+.tg-settings-dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+.tg-settings-dark .text-slate-500 {
+  color: #93c5fd !important;
+}
+
+.tg-settings-dark .text-amber-950,
+.tg-settings-dark .text-amber-900,
+.tg-settings-dark .text-amber-800,
+.tg-settings-dark .text-amber-700 {
+  color: #fde68a !important;
+}
+
+.tg-settings-dark .text-emerald-950,
+.tg-settings-dark .text-emerald-900,
+.tg-settings-dark .text-emerald-800 {
+  color: #6ee7b7 !important;
+}
+
+.tg-settings-dark .text-red-950,
+.tg-settings-dark .text-red-900,
+.tg-settings-dark .text-red-800,
+.tg-settings-dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+
+.tg-settings-dark .text-blue-900,
+.tg-settings-dark .text-blue-800,
+.tg-settings-dark .text-sky-900,
+.tg-settings-dark .text-sky-800,
+.tg-settings-dark .text-indigo-900,
+.tg-settings-dark .text-indigo-800,
+.tg-settings-dark .text-\[\#0b238c\] {
+  color: #7dd3fc !important;
+}
+
+/* Form controls */
+.tg-settings-dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
+.tg-settings-dark select,
+.tg-settings-dark textarea {
+  background-color: #030a18 !important;
+  color: #f8fafc !important;
+  border-color: rgba(56, 189, 248, 0.4) !important;
+  border-radius: 0.5rem !important;
+  padding-top: 0.42rem !important;
+  padding-bottom: 0.42rem !important;
+}
+
+.tg-settings-dark input:not([type='checkbox']):not([type='radio']):focus,
+.tg-settings-dark select:focus,
+.tg-settings-dark textarea:focus {
+  outline: none !important;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28) !important;
+}
+
+.tg-settings-dark select option {
+  background-color: #041028;
+  color: #f8fafc;
+}
+
+.tg-settings-dark input::placeholder,
+.tg-settings-dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* Spacious table presentation */
+.tg-settings-dark table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.tg-settings-dark thead th,
+.tg-settings-dark thead tr {
+  background-color: #08204c !important;
+  color: #bae6fd !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+.tg-settings-dark tbody tr {
+  border-color: rgba(56, 189, 248, 0.2) !important;
+}
+
+.tg-settings-dark tbody tr:hover {
+  background-color: rgba(14, 165, 233, 0.12) !important;
+}
+
+/* Keep solid action buttons crisp and vivid */
+.tg-settings-dark button.bg-emerald-600,
+.tg-settings-dark button.bg-emerald-700,
+.tg-settings-dark button.bg-blue-600,
+.tg-settings-dark button.bg-sky-600,
+.tg-settings-dark button.bg-red-600,
+.tg-settings-dark button.bg-amber-600,
+.tg-settings-dark button.bg-indigo-600 {
+  border-radius: 0.5rem !important;
+}
+
+/* Make inner module cards nicely spaced instead of cramped */
+.tg-settings-dark > div > .bg-white,
+.tg-settings-dark > div > div > .bg-white {
+  padding: 0.9rem 1rem !important;
+}
+
+/* TG AI Presenter — Walk Out From Behind Window/Sidebar, Then Stop In Front */
+@keyframes tgAiWalkApproach {
+  0% {
+    opacity: 1;
+    transform: translate3d(390px, -10px, 0) scale(0.76);
+  }
+  14% {
+    transform: translate3d(325px, -18px, 0) scale(0.8);
+  }
+  28% {
+    transform: translate3d(262px, -6px, 0) scale(0.84);
+  }
+  42% {
+    transform: translate3d(198px, -15px, 0) scale(0.88);
+  }
+  56% {
+    transform: translate3d(135px, -4px, 0) scale(0.92);
+  }
+  70% {
+    transform: translate3d(76px, -11px, 0) scale(0.955);
+  }
+  84% {
+    transform: translate3d(24px, -2px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tgAiWalkFromSidebar {
+  0% {
+    opacity: 1;
+    transform: translate3d(-220px, -8px, 0) scale(0.82);
+  }
+  18% {
+    transform: translate3d(-172px, -16px, 0) scale(0.86);
+  }
+  36% {
+    transform: translate3d(-124px, -5px, 0) scale(0.9);
+  }
+  54% {
+    transform: translate3d(-78px, -13px, 0) scale(0.94);
+  }
+  72% {
+    transform: translate3d(-34px, -3px, 0) scale(0.975);
+  }
+  88% {
+    transform: translate3d(-8px, -7px, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tgAiBreathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -1.8px, 0);
+  }
+}
+
+@keyframes tgAiBadgeFloat {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate(-50%, -50%) translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes tgAiBubblePop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.tg-ai-walk-approach {
+  will-change: transform, opacity;
+  transform-origin: center bottom;
+  animation: tgAiWalkApproach 2.45s linear forwards;
+}
+
+.tg-ai-walk-from-sidebar {
+  will-change: transform, opacity;
+  transform-origin: center bottom;
+  animation: tgAiWalkFromSidebar 2.45s linear forwards;
+}
+
+.tg-ai-breathe {
+  will-change: transform;
+  transform-origin: center bottom;
+  animation: tgAiBreathe 4.6s ease-in-out infinite;
+}
+
+.tg-ai-badge-float {
+  will-change: transform;
+  animation: tgAiBadgeFloat 3.1s ease-in-out infinite;
+}
+
+.tg-ai-bubble-pop {
+  will-change: transform, opacity;
+  transform-origin: left bottom;
+  animation: tgAiBubblePop 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-ai-walk-approach,
+  .tg-ai-walk-from-sidebar,
+  .tg-ai-breathe,
+  .tg-ai-badge-float,
+  .tg-ai-bubble-pop {
+    animation: none !important;
+    transform: none;
+    filter: none;
+    opacity: 1;
+  }
+  .tg-ai-badge-float {
+    transform: translate(-50%, -50%);
+  }
+}
+
+

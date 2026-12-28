@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data:;" />
+    <title>TG POS Yazar Kasa Başlatılıyor</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        background: radial-gradient(circle at 50% 35%, #071936 0%, #020714 82%);
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        overflow: hidden;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .card {
+        width: 100%;
+        height: 100%;
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        border-radius: 10px;
+        padding: 28px 26px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        text-align: center;
+      }
+      .logo {
+        width: 112px;
+        height: 112px;
+        object-fit: contain;
+        filter: drop-shadow(0 8px 24px rgba(16, 185, 129, 0.25));
+      }
+      .title {
+        font-size: 19px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #ffffff;
+        margin-top: 8px;
+      }
+      .sub {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 4px;
+      }
+      .bar-wrap {
+        width: 260px;
+        height: 5px;
+        background: rgba(148, 163, 184, 0.16);
+        border-radius: 999px;
+        overflow: hidden;
+        margin-top: 16px;
+      }
+      .bar {
+        width: 45%;
+        height: 100%;
+        background: linear-gradient(90deg, #0284c7, #10b981, #38bdf8);
+        border-radius: 999px;
+        animation: slide 1.25s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(240%); }
+      }
+      .footer {
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #34d399;
+        letter-spacing: 0.08em;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="../public/assets/aistudio/tg-logo-seffaf_8af6fcf2.png" alt="TG POS Yazar Kasa" class="logo" />
+      <div>
+        <div class="title">TG POS YAZAR KASA</div>
+        <div class="sub">Yerel POS sunucusu ve veritabanı hazırlanıyor...</div>
+        <div class="bar-wrap"><div class="bar"></div></div>
+      </div>
+      <div class="footer" id="verTag">TG Bilişim • v1.0.0</div>
+    </div>
+    <script>
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const v = params.get('v');
+        if (v) document.getElementById('verTag').textContent = 'TG Bilişim • v' + v;
+      } catch {}
+    </script>
+  </body>
+</html>

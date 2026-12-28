@@ -3,6 +3,13 @@ import {
   filterProductsForSectors,
   getStarterProductsForSector,
 } from '../shared/sectorRegistry';
+import {
+  isLegacyStockCardHeader,
+  detectCsvDelimiter,
+  parseDelimitedLine,
+  parseStockCardCsv,
+  type ParsedStockCardStats,
+} from '../shared/stockCardCsvParser';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'market_pos_products_v5',
@@ -353,6 +360,16 @@ class StorageService {
 
   // CSV Export & Import
   exportProductsToCSV(customProducts?: Product[]): string {
+    const safeCsvCell = (val: unknown): string => {
+      let s = String(val ?? '').replace(/\r?\n/g, ' ');
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      if (s.includes(',') || s.includes('"') || s.includes("'")) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
     const products = customProducts ?? this.getProducts();
     const headers = [
       'id',
@@ -370,18 +387,18 @@ class StorageService {
       'isWeighable',
     ];
     const rows = products.map((p) => [
-      p.id,
-      p.barcode,
-      p.pluCode || '',
-      `"${p.name.replace(/"/g, '""')}"`,
-      p.category,
-      p.unit,
+      safeCsvCell(p.id),
+      safeCsvCell(p.barcode),
+      safeCsvCell(p.pluCode || ''),
+      safeCsvCell(p.name),
+      safeCsvCell(p.category),
+      safeCsvCell(p.unit),
       p.price,
       p.costPrice,
       p.vatRate,
       p.stock,
       p.minStockAlert,
-      p.expiryDate || '',
+      safeCsvCell(p.expiryDate || ''),
       p.isWeighable ? '1' : '0',
     ]);
     return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -389,38 +406,61 @@ class StorageService {
 
   importProductsFromCSV(
     csvText: string,
-    defaultSectorKey?: string
-  ): { success: boolean; count: number; importedProducts?: Product[]; error?: string } {
+    defaultSectorKey?: string,
+    encoding: 'utf-8' | 'windows-1254' = 'utf-8'
+  ): {
+    success: boolean;
+    count: number;
+    importedProducts?: Product[];
+    stats?: ParsedStockCardStats;
+    error?: string;
+  } {
     try {
-      const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-      if (lines.length < 2) return { success: false, count: 0, error: 'Dosya boş veya geçersiz format.' };
+      const clean = csvText.replace(/^\uFEFF/, '');
+      const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        return { success: false, count: 0, error: 'Dosya boş veya geçersiz format.' };
+      }
 
-      const importedProducts: Product[] = [];
-      for (let i = 1; i < lines.length; i++) {
-        const parts = lines[i].split(',');
-        if (parts.length >= 7) {
-          const barcode = parts[1]?.trim() || '';
-          const name = parts[3]?.replace(/^"|"$/g, '').trim() || 'Ürün';
-          const price = parseFloat(parts[6]) || 0;
-          const parsedStock = parseFloat(parts[9]);
-          const parsedMinAlert = parseFloat(parts[10]);
-          importedProducts.push({
-            id: parts[0]?.trim() || `p-imp-${Date.now()}-${i}`,
-            sectorKey: defaultSectorKey || 'market',
-            barcode,
-            pluCode: parts[2]?.trim() || undefined,
-            name,
-            category: parts[4]?.trim() || 'KARMA',
-            unit: (parts[5]?.trim() as any) || 'piece',
-            price,
-            costPrice: parseFloat(parts[7]) || price * 0.7,
-            vatRate: (parseInt(parts[8], 10) as any) || 10,
-            stock: Number.isFinite(parsedStock) ? parsedStock : 10,
-            minStockAlert: Number.isFinite(parsedMinAlert) ? parsedMinAlert : 5,
-            expiryDate: parts[11]?.trim() || undefined,
-            isWeighable: parts[12]?.trim() === '1' || parts[12]?.toLowerCase() === 'true',
-            favorite: true,
-          });
+      const delim = detectCsvDelimiter(lines[0]);
+      const headers = parseDelimitedLine(lines[0], delim);
+      const useStockCardParser =
+        isLegacyStockCardHeader(headers) || delim === '\t' || delim === ';';
+
+      let importedProducts: Product[] = [];
+      let stats: ParsedStockCardStats | undefined;
+
+      if (useStockCardParser) {
+        const parsed = parseStockCardCsv(clean, defaultSectorKey || 'market', encoding);
+        importedProducts = parsed.products;
+        stats = parsed.stats;
+      } else {
+        for (let i = 1; i < lines.length; i++) {
+          const parts = parseDelimitedLine(lines[i], ',');
+          if (parts.length >= 7) {
+            const barcode = parts[1]?.trim() || '';
+            const name = parts[3]?.replace(/^"|"$/g, '').trim() || 'Ürün';
+            const price = parseFloat(parts[6]) || 0;
+            const parsedStock = parseFloat(parts[9]);
+            const parsedMinAlert = parseFloat(parts[10]);
+            importedProducts.push({
+              id: parts[0]?.trim() || `p-imp-${Date.now()}-${i}`,
+              sectorKey: defaultSectorKey || 'market',
+              barcode,
+              pluCode: parts[2]?.trim() || undefined,
+              name,
+              category: parts[4]?.trim() || 'KARMA',
+              unit: (parts[5]?.trim() as any) || 'piece',
+              price,
+              costPrice: parseFloat(parts[7]) || price * 0.7,
+              vatRate: (parseInt(parts[8], 10) as any) || 10,
+              stock: Number.isFinite(parsedStock) ? parsedStock : 10,
+              minStockAlert: Number.isFinite(parsedMinAlert) ? parsedMinAlert : 5,
+              expiryDate: parts[11]?.trim() || undefined,
+              isWeighable: parts[12]?.trim() === '1' || parts[12]?.toLowerCase() === 'true',
+              favorite: true,
+            });
+          }
         }
       }
 
@@ -431,7 +471,7 @@ class StorageService {
           byId.set(imp.id, imp);
         }
         this.saveProducts(Array.from(byId.values()));
-        return { success: true, count: importedProducts.length, importedProducts };
+        return { success: true, count: importedProducts.length, importedProducts, stats };
       }
       return { success: false, count: 0, error: 'Geçerli ürün satırı bulunamadı.' };
     } catch (err: any) {

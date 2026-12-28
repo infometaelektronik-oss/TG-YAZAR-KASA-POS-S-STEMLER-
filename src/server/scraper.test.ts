@@ -273,7 +273,8 @@ test('Ethernet/TCP hardware bridge polls scale frames & sends ESC/POS + RJ11 dra
   let receivedPrinterBuffer = Buffer.alloc(0);
   const printerServer = net.createServer((socket) => {
     socket.on('data', (chunk) => {
-      receivedPrinterBuffer = Buffer.concat([receivedPrinterBuffer, chunk]);
+      const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      receivedPrinterBuffer = Buffer.concat([receivedPrinterBuffer, chunkBuf]);
     });
   });
   await new Promise<void>((resolve) => printerServer.listen(0, '127.0.0.1', resolve));

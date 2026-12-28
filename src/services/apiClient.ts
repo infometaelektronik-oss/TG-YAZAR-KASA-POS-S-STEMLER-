@@ -5,6 +5,100 @@ let inMemoryToken: string | null = null;
 let inMemoryUser: AuthUser | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
 
+const API_BASE_STORAGE_KEY = 'tg_pos_api_base_url';
+
+export function isNativeClient(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = window.location?.protocol || '';
+  if (proto === 'capacitor:' || proto === 'ionic:') return true;
+  const cap = (window as any).Capacitor;
+  if (cap && typeof cap.isNativePlatform === 'function') {
+    try {
+      return Boolean(cap.isNativePlatform());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function normalizeApiBaseUrl(raw: string): string {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Geçerli bir sunucu adresi girin (örn: https://sunucu-adresiniz.com veya http://192.168.1.10:3000).');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Sunucu adresi yalnızca http:// veya https:// ile başlayabilir.');
+  }
+  return parsed.origin;
+}
+
+export function getApiBaseUrl(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(API_BASE_STORAGE_KEY);
+      if (saved && saved.trim()) {
+        return normalizeApiBaseUrl(saved);
+      }
+    }
+  } catch {
+    // ignore storage/invalid URL
+  }
+  try {
+    const envBase = (import.meta as any)?.env?.VITE_API_BASE_URL;
+    if (typeof envBase === 'string' && envBase.trim()) {
+      return normalizeApiBaseUrl(envBase);
+    }
+  } catch {
+    // ignore invalid env URL
+  }
+  return '';
+}
+
+export function setApiBaseUrl(raw: string): string {
+  const normalized = normalizeApiBaseUrl(raw);
+  if (typeof localStorage !== 'undefined') {
+    if (normalized) {
+      localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+    } else {
+      localStorage.removeItem(API_BASE_STORAGE_KEY);
+    }
+  }
+  return normalized;
+}
+
+export function clearApiBaseUrl(): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(API_BASE_STORAGE_KEY);
+  }
+}
+
+export function resolveApiUrl(input: string): string {
+  if (!input.startsWith('/')) return input;
+  const base = getApiBaseUrl();
+  if (!base) return input;
+  return `${base}${input}`;
+}
+
+export async function testServerConnection(rawUrl?: string): Promise<{ ok: boolean; url: string; latencyMs: number }> {
+  const targetBase = rawUrl !== undefined ? normalizeApiBaseUrl(rawUrl) : getApiBaseUrl();
+  const healthUrl = targetBase ? `${targetBase}/api/health` : '/api/health';
+  const started = Date.now();
+  const resp = await fetch(healthUrl, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    credentials: targetBase ? 'omit' : 'same-origin',
+  });
+  if (!resp.ok) {
+    throw new Error(`Sunucu yanıt verdi ancak hata döndü (HTTP ${resp.status}).`);
+  }
+  return { ok: true, url: targetBase, latencyMs: Math.max(1, Date.now() - started) };
+}
+
 export function setAuthSession(token: string | null, user: AuthUser | null): void {
   inMemoryToken = token;
   inMemoryUser = user;
@@ -39,17 +133,42 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     headers.set('Content-Type', 'application/json');
   }
 
+  const resolvedUrl = resolveApiUrl(input);
+  let isCrossOrigin = false;
+  try {
+    if (typeof window !== 'undefined' && /^https?:/i.test(resolvedUrl)) {
+      isCrossOrigin = new URL(resolvedUrl).origin !== window.location.origin;
+    }
+  } catch {
+    isCrossOrigin = false;
+  }
+
   const timeoutSignal =
     !init.signal && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function'
       ? (AbortSignal as any).timeout(30000)
       : undefined;
 
-  const response = await fetch(input, {
-    credentials: 'same-origin',
-    ...init,
-    headers,
-    ...(timeoutSignal ? { signal: timeoutSignal } : {}),
-  });
+  let response: Response;
+  try {
+    response = await fetch(resolvedUrl, {
+      credentials: isCrossOrigin ? 'omit' : 'same-origin',
+      ...init,
+      headers,
+      ...(timeoutSignal ? { signal: timeoutSignal } : {}),
+    });
+  } catch (netErr: any) {
+    const base = getApiBaseUrl();
+    if (isNativeClient() && !base) {
+      throw new Error(
+        'Merkezi lisans sunucu adresi henüz ayarlanmamış. "Sunucu Bağlantısı" bölümünden sunucu adresinizi (https://... veya http://...) girin.'
+      );
+    }
+    throw new Error(
+      base
+        ? `Merkezi sunucuya bağlanılamadı (${base}). İnternet bağlantınızı ve sunucu adresini kontrol edin.`
+        : netErr?.message || 'Sunucuya bağlanılamadı.'
+    );
+  }
 
   if (response.status === 401 && inMemoryToken) {
     // Token invalidated or expired
@@ -284,6 +403,36 @@ export async function getDesktopDiagnostics(clientScreen?: {
   });
 }
 
+export interface BarcodeLookupResponse {
+  found: boolean;
+  barcode: string;
+  validFormat: boolean;
+  format: string;
+  source: 'local_db' | 'openfoodfacts' | 'openbeautyfacts' | 'openproductsfacts' | 'not_found';
+  sourceLabel: string;
+  existingProductId?: string;
+  name?: string;
+  brand?: string;
+  model?: string;
+  category?: string;
+  description?: string;
+  quantityLabel?: string;
+  unit?: string;
+  price?: number;
+  vatRate?: number;
+  imageUrl?: string;
+  message?: string;
+}
+
+export async function lookupProductByBarcodeApi(
+  barcode: string,
+  allowExternal = true
+): Promise<BarcodeLookupResponse> {
+  const clean = encodeURIComponent(barcode.trim());
+  const qs = allowExternal ? '' : '?external=0';
+  return apiJson<BarcodeLookupResponse>(`/api/products/barcode-lookup/${clean}${qs}`);
+}
+
 export async function getUpdateStatus(): Promise<any> {
   return apiJson('/api/updates/status');
 }
@@ -336,3 +485,56 @@ export async function runCleanReinstall(
 export async function getUpdateHistory(): Promise<any> {
   return apiJson('/api/updates/history');
 }
+
+export interface InventorySyncStatus {
+  totalProducts: number;
+  stockCardCount: number;
+  scrapedCount: number;
+  manualCount: number;
+  scrapedPriceMatchCount: number;
+  lastProductUpdatedAt: number;
+  lastScanAt: number;
+  activeSourcesCount: number;
+  runningJobs: number;
+  autoPriceSyncEnabled: boolean;
+  scheduledScanIntervalMin: number;
+  anomalyCounts: {
+    zeroPrice: number;
+    negativeStock: number;
+    zeroStock: number;
+    outlierPrice: number;
+    priceDiff: number;
+  };
+}
+
+export async function getInventorySyncStatusApi(): Promise<InventorySyncStatus> {
+  return apiJson<InventorySyncStatus>('/api/inventory/sync-status');
+}
+
+export async function triggerAutonomousScanApi(options?: {
+  sourceId?: string;
+  triggerType?: 'manual' | 'scheduled' | 'price_sync';
+  waitForCompletion?: boolean;
+}): Promise<{ ok: boolean; jobIds: string[] }> {
+  return apiJson('/api/scraper/scan', {
+    method: 'POST',
+    body: JSON.stringify({
+      sourceId: options?.sourceId,
+      triggerType: options?.triggerType || 'price_sync',
+      waitForCompletion: options?.waitForCompletion ?? false,
+    }),
+  });
+}
+
+export async function applyScrapedPriceApi(payload: {
+  productId: string;
+  newPrice: number;
+  newCostPrice?: number;
+  sourceName?: string;
+}): Promise<{ ok: boolean; productId: string; oldPrice: number; newPrice: number; costPrice: number; updatedAt: number }> {
+  return apiJson('/api/products/apply-scraped-price', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+

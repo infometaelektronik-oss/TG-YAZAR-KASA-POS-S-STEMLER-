@@ -1,10 +1,11 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
-import express, { Request, Response, NextFunction } from 'express';
+import http from 'node:http';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { z } from 'zod';
-import { getActiveTenantId, getDb, getDbPath, runInTransaction, runWithTenantContext } from './src/server/db/connection.ts';
+import { closeDb, getActiveTenantId, getDb, getDbPath, runInTransaction, runWithTenantContext } from './src/server/db/connection.ts';
 import { initializeDatabaseSchema } from './src/server/db/schema.ts';
 import {
   DEFAULT_AUTOMATION_SETTINGS,
@@ -20,7 +21,7 @@ import {
 } from './src/server/db/backup.ts';
 import {
   attachAuthUser,
-  AuthenticatedRequest,
+  type AuthenticatedRequest,
   hasAnyAdminUser,
   hashPassword,
   loadAuthUserById,
@@ -79,9 +80,11 @@ import {
   normalizeHexId,
 } from './src/shared/hardwareCatalog.ts';
 import { validateAndNormalizeBarcode } from './src/server/scraper/barcodeEngine.ts';
+import { lookupProductByBarcode } from './src/server/barcodeLookup.ts';
 import { evaluateProductRecognition } from './src/server/scraper/aiRecognition.ts';
-import { validateScraperSourceUrl } from './src/server/scraper/security.ts';
+import { safeFetchNoSsrf, validateScraperSourceUrl } from './src/server/scraper/security.ts';
 import { scraperJobQueue } from './src/server/scraper/jobQueue.ts';
+import { isUserPriorityProduct } from './src/server/scraper/autoImporter.ts';
 import { resolveCategoryForProduct } from './src/server/scraper/categoryEngine.ts';
 import {
   selectPrimaryProductImage,
@@ -102,7 +105,10 @@ import {
 import { askBusinessAssistant } from './src/server/ai/businessAssistant.ts';
 import {
   askPosAssistantChat,
+  prewarmCoreAssistantVoices,
+  PUBLIC_HELPER_PHRASES,
   synthesizeAssistantVoice,
+  type PublicHelperPhraseKey,
 } from './src/server/ai/voiceAssistant.ts';
 import { parseVoiceCheckoutCommand } from './src/server/ai/voiceCheckout.ts';
 import { planAiHardwareSetup } from './src/server/hardwareAiPlanner.ts';
@@ -112,6 +118,7 @@ import {
 } from './src/server/desktop/systemDiagnostics.ts';
 import {
   checkForUpdates,
+  getInstalledAppVersion,
   getUpdateHistory,
   getUpdateStatus,
   prepareCleanReinstall,
@@ -128,8 +135,8 @@ import {
 } from './src/server/scraper/sectorCatalogEngine.ts';
 import {
   DEFAULT_SCALE_PROGRAMMING_SETTINGS,
-  ScalePluProfileRow,
-  ScaleProgramAction,
+  type ScalePluProfileRow,
+  type ScaleProgramAction,
   getScaleHotkeys,
   getScalePluCatalog,
   mapScaleProfileRow,
@@ -149,9 +156,10 @@ import {
   getAdminConsoleStatus,
   listAdminLicenses,
   loginAdminConsole,
+  resolveTenantIdByLicenseKey,
   setupAdminConsoleTotp,
   unbindLicenseDevice,
-  updateAdminLicense,
+  updateAdminLicenseFull,
   validateLicenseCrossPlatform,
   verifyAdminConsoleToken,
 } from './src/server/licensing/adminLicenseConsole.ts';
@@ -160,12 +168,14 @@ import {
   getAdminRemoteSessionDetail,
   getControlServerUrlSetting,
   getLatestSupportNotice,
+  hashRemoteAgentToken,
   listActiveAdminRemoteSessions,
   revokeRemoteAgentNode,
   runCustomerSupportOutboundSyncOnce,
-  setControlServerUrlSetting,
   startRemoteSupportAgentPoller,
   upsertRemoteAgentNode,
+  validateAndSetControlServerUrlSetting,
+  verifyRemoteAgentToken,
 } from './src/server/licensing/remoteControlService.ts';
 import {
   buildAccountingExport,
@@ -193,11 +203,57 @@ const NODE_ENV = process.env.NODE_ENV || 'development';
 // Initialize SQLite V6 relational database & seed initial POS/Scraper catalog
 initializeDatabaseSchema();
 seedInitialDatabase();
-scraperJobQueue.startScheduler(60 * 60 * 1000);
+const bootAutomationSettings = scraperJobQueue.getAutomationSettings();
+scraperJobQueue.startScheduler(Math.max(5, Number(bootAutomationSettings.scheduledScanIntervalMin || 60)) * 60 * 1000);
 
 export const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '6mb' }));
+
+function isAllowedCorsOrigin(
+  originHeader: string | undefined,
+  hostHeader: string | undefined,
+  forwardedHostHeader?: string | undefined
+): string | null {
+  if (!originHeader) return null;
+  try {
+    // Allow exact Capacitor / Ionic native WebView origins for Android & iOS builds
+    if (originHeader === 'capacitor://localhost' || originHeader === 'ionic://localhost') {
+      return originHeader;
+    }
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const hostname = (parsed.hostname || '').toLowerCase();
+    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') {
+      return parsed.origin;
+    }
+    if (hostHeader && parsed.host.toLowerCase() === hostHeader.toLowerCase()) {
+      return parsed.origin;
+    }
+    if (forwardedHostHeader) {
+      const firstFwd = forwardedHostHeader.split(',')[0].trim().toLowerCase();
+      if (firstFwd && parsed.host.toLowerCase() === firstFwd) {
+        return parsed.origin;
+      }
+    }
+    const extraOrigins = [
+      process.env.APP_URL,
+      ...(process.env.ALLOWED_ORIGINS || '').split(','),
+    ]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    for (const candidate of extraOrigins) {
+      try {
+        if (new URL(candidate).origin === parsed.origin) return parsed.origin;
+      } catch {
+        // ignore invalid allowlist entry
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 // Security headers middleware (preserves AI Studio iframe embedding while locking browser surfaces)
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -205,17 +261,20 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
 
-  if (
-    req.path.startsWith('/api/admin-panel') ||
-    req.path.startsWith('/api/remote-agent') ||
-    req.path.startsWith('/api/license') ||
-    req.path.startsWith('/api/auth')
-  ) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Vary', 'Origin');
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    const fwdHostHeader =
+      typeof req.headers['x-forwarded-host'] === 'string' ? req.headers['x-forwarded-host'] : undefined;
+    const allowedOrigin = isAllowedCorsOrigin(originHeader, hostHeader, fwdHostHeader);
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-TG-Agent-Token, X-TG-Agent-Key');
+    }
     if (req.method === 'OPTIONS') {
-      return res.status(204).end();
+      return res.status(allowedOrigin ? 204 : 403).end();
     }
   }
   next();
@@ -261,7 +320,13 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     req.path.startsWith('/auth/mfa') ||
     req.path.startsWith('/tenants/register') ||
     req.path.startsWith('/license/register') ||
-    req.path.startsWith('/license/login')
+    req.path.startsWith('/license/login') ||
+    req.path.startsWith('/admin-panel/login') ||
+    req.path.startsWith('/admin-panel/bootstrap') ||
+    req.path.startsWith('/admin-panel/change-password') ||
+    req.path.startsWith('/admin-panel/mfa') ||
+    req.path.startsWith('/licenses/validate') ||
+    req.path.startsWith('/remote-agent/')
   ) {
     if (!checkSlidingBucket(authRateBuckets, ip, 35, 60_000, now)) {
       return res.status(429).json({ error: 'Güvenlik nedeniyle giriş/kayıt/doğrulama hızı sınırlandı. Lütfen 1 dakika bekleyin.' });
@@ -386,6 +451,21 @@ app.post('/api/license/register', (req, res) => {
   seedLicenseCatalogIntoDb(db);
   const uname = parsed.data.username.trim().toLowerCase();
 
+  if (hasAnyAdminUser()) {
+    writeAuditLog({
+      businessId: 'biz-default',
+      username: uname,
+      action: 'LICENSE_POST_SETUP_REGISTER_BLOCKED',
+      entityType: 'license',
+      severity: 'warning',
+      details: { reason: 'primary_admin_already_configured' },
+      ipAddress: req.ip,
+    });
+    return res.status(409).json({
+      error: 'Ana işletme kurulumu zaten tamamlanmış. Mevcut yönetici hesabınızla giriş yapın veya yeni işletme kaydı açın.',
+    });
+  }
+
   const existingUser = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
   if (existingUser) {
     return res.status(409).json({
@@ -496,10 +576,38 @@ app.post('/api/license/login', (req, res) => {
     return res.status(400).json({ error: 'Kullanıcı adı, şifre ve geçerli lisans anahtarı zorunludur.' });
   }
 
-  const targetTenantId = parsed.data.tenantId?.trim() || 'biz-default';
+  const explicitInput = parsed.data.tenantId?.trim() || '';
+  const mainDb = getDb();
+  seedLicenseCatalogIntoDb(mainDb);
+  let targetTenantId = 'biz-default';
+  if (explicitInput && (explicitInput.startsWith('ten_') || explicitInput === 'biz-default')) {
+    targetTenantId = explicitInput;
+  } else {
+    const unameCheck = parsed.data.username.trim().toLowerCase();
+    const userInDefault = mainDb
+      .prepare('SELECT id FROM users WHERE username = ? AND is_active = 1 LIMIT 1')
+      .get(unameCheck);
+    if (!userInDefault) {
+      const resolvedTenant = resolveTenantIdByLicenseKey(parsed.data.licenseKey, mainDb);
+      if (resolvedTenant) {
+        targetTenantId = resolvedTenant;
+      } else if (explicitInput) {
+        try {
+          const matchedTenant = mainDb
+            .prepare("SELECT id FROM tenants WHERE LOWER(name) = LOWER(?) AND status = 'active' LIMIT 1")
+            .get(explicitInput) as { id: string } | undefined;
+          if (matchedTenant?.id) {
+            targetTenantId = matchedTenant.id;
+          }
+        } catch {
+          // fallback to default db cleanly
+        }
+      }
+    }
+  }
   const tenantInfo = resolveTenantInfo(targetTenantId);
   if (!tenantInfo) {
-    return res.status(401).json({ error: 'Belirtilen kiracı/işletme kodu bulunamadı veya aktif değil.' });
+    return res.status(401).json({ error: 'Belirtilen işletme bulunamadı veya aktif değil.' });
   }
 
   return runWithTenantContext({ tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath }, () => {
@@ -680,7 +788,7 @@ app.get('/api/license/audit', requireAuth, requireActiveLicense, requirePermissi
     .prepare(
       `SELECT id, key_hint, plan, status, bound_username, bound_business_id, activation_count, activated_at, expires_at, last_verified_at
        FROM licenses
-       WHERE bound_business_id = ? OR status = 'active'
+       WHERE bound_business_id = ?
        ORDER BY activated_at DESC`
     )
     .all(req.authUser!.businessId);
@@ -914,6 +1022,7 @@ app.post('/api/tenants/register', (req, res) => {
       token,
       user: authUser,
       profile: getBusinessProfile(provisioned.tenantId),
+      license: getLicenseOverview({ userId: authUser.id, businessId: provisioned.tenantId, licenseId: licCheck.license.id }),
     };
   });
 
@@ -933,10 +1042,38 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(400).json({ error: 'Kullanıcı adı, şifre ve lisans anahtarı zorunludur.' });
   }
 
-  const targetTenantId = parsed.data.tenantId?.trim() || 'biz-default';
+  const explicitInput = parsed.data.tenantId?.trim() || '';
+  const mainDb = getDb();
+  seedLicenseCatalogIntoDb(mainDb);
+  let targetTenantId = 'biz-default';
+  if (explicitInput && (explicitInput.startsWith('ten_') || explicitInput === 'biz-default')) {
+    targetTenantId = explicitInput;
+  } else {
+    const unameCheck = parsed.data.username.trim().toLowerCase();
+    const userInDefault = mainDb
+      .prepare('SELECT id FROM users WHERE username = ? AND is_active = 1 LIMIT 1')
+      .get(unameCheck);
+    if (!userInDefault) {
+      const resolvedTenant = resolveTenantIdByLicenseKey(parsed.data.licenseKey, mainDb);
+      if (resolvedTenant) {
+        targetTenantId = resolvedTenant;
+      } else if (explicitInput) {
+        try {
+          const matchedTenant = mainDb
+            .prepare("SELECT id FROM tenants WHERE LOWER(name) = LOWER(?) AND status = 'active' LIMIT 1")
+            .get(explicitInput) as { id: string } | undefined;
+          if (matchedTenant?.id) {
+            targetTenantId = matchedTenant.id;
+          }
+        } catch {
+          // fallback to default db cleanly
+        }
+      }
+    }
+  }
   const tenantInfo = resolveTenantInfo(targetTenantId);
   if (!tenantInfo) {
-    return res.status(401).json({ error: 'Belirtilen kiracı/işletme kodu bulunamadı veya aktif değil.' });
+    return res.status(401).json({ error: 'Belirtilen işletme bulunamadı veya aktif değil.' });
   }
 
   return runWithTenantContext({ tenantId: tenantInfo.tenantId, dbPath: tenantInfo.dbPath }, () => {
@@ -1326,6 +1463,105 @@ app.get('/api/business/bi', requireAuth, requireActiveLicense, (req: Authenticat
 // ============================================================================
 // 2. POS PRODUCTS, SERIAL/IMEI, BATCHES & MULTI-IMAGE API
 // ============================================================================
+function normalizeTimestampMs(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const asNum = Number(val);
+    if (Number.isFinite(asNum) && asNum > 1_000_000_000) return asNum;
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function classifyProductSource(id: string, attributesJson?: string | null): {
+  productSource: 'stock_card' | 'scraped' | 'manual';
+  priorityRank: number;
+} {
+  if (isUserPriorityProduct(id, attributesJson)) {
+    return { productSource: 'stock_card', priorityRank: 1 };
+  }
+  if (id.startsWith('p-scr-')) {
+    return { productSource: 'scraped', priorityRank: 3 };
+  }
+  return { productSource: 'manual', priorityRank: 2 };
+}
+
+interface ScrapedPriceAgg {
+  price: number;
+  costPrice: number | null;
+  sourceName: string;
+  lastCheckedAt: number;
+  sourceKeys: Set<string>;
+}
+
+function buildScrapedPriceMaps(db: ReturnType<typeof getDb>, businessId: string): {
+  byProductId: Map<string, ScrapedPriceAgg>;
+  byBarcode: Map<string, ScrapedPriceAgg>;
+} {
+  const byProductId = new Map<string, ScrapedPriceAgg>();
+  const byBarcode = new Map<string, ScrapedPriceAgg>();
+  const rows = db
+    .prepare(
+      `SELECT sp.product_id, sp.source_id, COALESCE(sp.source_name, ps.name, 'Otonom Kaynak') as source_name,
+              COALESCE(NULLIF(sp.campaign_price, 0), NULLIF(sp.discounted_price, 0), NULLIF(sp.web_price, 0), NULLIF(sp.competitor_price, 0), NULLIF(sp.recommended_price, 0)) as ref_price,
+              NULLIF(sp.supplier_cost_price, 0) as ref_cost,
+              sp.last_checked_at,
+              p.barcode
+       FROM supplier_prices sp
+       JOIN products p ON p.id = sp.product_id
+       LEFT JOIN product_sources ps ON ps.id = sp.source_id
+       WHERE p.business_id = ? AND p.status = 'active'
+       ORDER BY sp.last_checked_at DESC`
+    )
+    .all(businessId) as Array<{
+    product_id: string;
+    source_id: string;
+    source_name: string;
+    ref_price: number | null;
+    ref_cost: number | null;
+    last_checked_at: number | null;
+    barcode: string | null;
+  }>;
+
+  const mergeInto = (map: Map<string, ScrapedPriceAgg>, key: string, row: typeof rows[number]) => {
+    const price = Number(row.ref_price || 0);
+    if (!Number.isFinite(price) || price <= 0) return;
+    const ts = normalizeTimestampMs(row.last_checked_at);
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        price,
+        costPrice: row.ref_cost && Number(row.ref_cost) > 0 ? Number(row.ref_cost) : null,
+        sourceName: row.source_name || 'Otonom Kaynak',
+        lastCheckedAt: ts,
+        sourceKeys: new Set([row.source_id || row.source_name || 'src']),
+      });
+      return;
+    }
+    existing.sourceKeys.add(row.source_id || row.source_name || 'src');
+    if (ts > existing.lastCheckedAt) {
+      existing.lastCheckedAt = ts;
+      existing.price = price;
+      existing.sourceName = row.source_name || existing.sourceName;
+      if (row.ref_cost && Number(row.ref_cost) > 0) {
+        existing.costPrice = Number(row.ref_cost);
+      }
+    } else if (!existing.costPrice && row.ref_cost && Number(row.ref_cost) > 0) {
+      existing.costPrice = Number(row.ref_cost);
+    }
+  };
+
+  for (const r of rows) {
+    mergeInto(byProductId, r.product_id, r);
+    const bc = (r.barcode || '').trim();
+    if (bc && !bc.startsWith('NO-BC-')) {
+      mergeInto(byBarcode, bc, r);
+    }
+  }
+  return { byProductId, byBarcode };
+}
+
 app.get('/api/products', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const businessId = req.authUser!.businessId;
@@ -1338,40 +1574,229 @@ app.get('/api/products', requireAuth, requireActiveLicense, (req: AuthenticatedR
               unit, price, cost_price as costPrice, vat_rate as vatRate, stock,
               min_stock_alert as minStockAlert, expiry_date as expiryDate,
               is_weighable as isWeighable, has_serial_imei as hasSerialImei, has_lot_tracking as hasLotTracking,
-              attributes_json, unit_conversions_json, favorite, emoji, image, confidence_score as confidenceScore
+              attributes_json, unit_conversions_json, favorite, emoji, image,
+              confidence_score as confidenceScore, updated_at as updatedAt
        FROM products
        WHERE business_id = ? AND status = 'active' AND ${sectorFilter.sqlClause}
        ORDER BY created_at ASC`
     )
     .all(businessId, ...sectorFilter.params) as any[];
 
-  res.json(
-    rows.map((r) => {
-      let attributes = {};
-      let unitConversions = {};
-      try {
-        attributes = JSON.parse(r.attributes_json || '{}');
-      } catch {
-        attributes = {};
+  const { byProductId, byBarcode } = buildScrapedPriceMaps(db, businessId);
+
+  const enriched = rows.map((r) => {
+    let attributes = {};
+    let unitConversions = {};
+    try {
+      attributes = JSON.parse(r.attributes_json || '{}');
+    } catch {
+      attributes = {};
+    }
+    try {
+      unitConversions = JSON.parse(r.unit_conversions_json || '{}');
+    } catch {
+      unitConversions = {};
+    }
+    const { productSource, priorityRank } = classifyProductSource(r.id, r.attributes_json);
+    const bc = String(r.barcode || '').trim();
+    const sp = byProductId.get(r.id) || (bc && !bc.startsWith('NO-BC-') ? byBarcode.get(bc) : undefined);
+
+    return {
+      ...r,
+      sectorKey: r.sectorKey || 'market',
+      isWeighable: Boolean(r.isWeighable),
+      hasSerialImei: Boolean(r.hasSerialImei),
+      hasLotTracking: Boolean(r.hasLotTracking),
+      favorite: Boolean(r.favorite),
+      attributes,
+      unitConversions,
+      vatRate: r.vatRate === 1 || r.vatRate === 20 ? r.vatRate : 10,
+      updatedAt: normalizeTimestampMs(r.updatedAt),
+      productSource,
+      priorityRank,
+      scrapedPrice: sp ? Number(sp.price) : null,
+      scrapedCostPrice: sp?.costPrice ?? null,
+      scrapedSourceName: sp?.sourceName ?? null,
+      scrapedSourceCount: sp ? sp.sourceKeys.size : 0,
+      scrapedLastCheckedAt: sp ? sp.lastCheckedAt : null,
+    };
+  });
+
+  // Always return user's uploaded stock list first, then manual/starter, then autonomously scraped products
+  enriched.sort((a, b) => {
+    if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'tr-TR');
+  });
+
+  res.json(enriched);
+});
+
+app.get('/api/inventory/sync-status', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const businessId = req.authUser!.businessId;
+  const sectorFilter = getActiveSectorSqlFilter(businessId);
+  const rows = db
+    .prepare(
+      `SELECT id, barcode, price, stock, attributes_json, updated_at
+       FROM products
+       WHERE business_id = ? AND status = 'active' AND ${sectorFilter.sqlClause}`
+    )
+    .all(businessId, ...sectorFilter.params) as Array<{
+    id: string;
+    barcode: string;
+    price: number;
+    stock: number;
+    attributes_json: string | null;
+    updated_at: unknown;
+  }>;
+
+  const { byProductId, byBarcode } = buildScrapedPriceMaps(db, businessId);
+  let lastProductUpdatedAt = 0;
+  let stockCardCount = 0;
+  let scrapedCount = 0;
+  let manualCount = 0;
+  let zeroPrice = 0;
+  let negativeStock = 0;
+  let zeroStock = 0;
+  let outlierPrice = 0;
+  let scrapedPriceMatchCount = 0;
+  let priceDiffCount = 0;
+
+  for (const r of rows) {
+    const ts = normalizeTimestampMs(r.updated_at);
+    if (ts > lastProductUpdatedAt) lastProductUpdatedAt = ts;
+    const { productSource } = classifyProductSource(r.id, r.attributes_json);
+    if (productSource === 'stock_card') stockCardCount++;
+    else if (productSource === 'scraped') scrapedCount++;
+    else manualCount++;
+
+    const p = Number(r.price || 0);
+    const s = Number(r.stock || 0);
+    if (p <= 0) zeroPrice++;
+    if (p > 5000) outlierPrice++;
+    if (s < 0) negativeStock++;
+    if (s === 0) zeroStock++;
+
+    const bc = String(r.barcode || '').trim();
+    const sp = byProductId.get(r.id) || (bc && !bc.startsWith('NO-BC-') ? byBarcode.get(bc) : undefined);
+    if (sp) {
+      scrapedPriceMatchCount++;
+      if (p > 0 && Math.abs(p - sp.price) >= 0.5) priceDiffCount++;
+    }
+  }
+
+  const runningJobs = (
+    db
+      .prepare("SELECT COUNT(*) as c FROM scraper_jobs WHERE business_id = ? AND status IN ('queued','running')")
+      .get(businessId) as { c: number }
+  ).c;
+  const lastScanRow = db
+    .prepare('SELECT MAX(last_scan_at) as ts, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active_cnt FROM product_sources WHERE business_id = ?')
+    .get(businessId) as { ts: number | null; active_cnt: number | null };
+  const settings = scraperJobQueue.getAutomationSettings();
+
+  res.json({
+    totalProducts: rows.length,
+    stockCardCount,
+    scrapedCount,
+    manualCount,
+    scrapedPriceMatchCount,
+    lastProductUpdatedAt,
+    lastScanAt: Number(lastScanRow?.ts || 0),
+    activeSourcesCount: Number(lastScanRow?.active_cnt || 0),
+    runningJobs,
+    autoPriceSyncEnabled: Boolean(settings.autoPriceSyncEnabled),
+    scheduledScanIntervalMin: Number(settings.scheduledScanIntervalMin || 60),
+    anomalyCounts: {
+      zeroPrice,
+      negativeStock,
+      zeroStock,
+      outlierPrice,
+      priceDiff: priceDiffCount,
+    },
+  });
+});
+
+app.post(
+  '/api/products/apply-scraped-price',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager' || u.role === 'warehouse' || u.permissions.canEditPrice),
+  (req: AuthenticatedRequest, res) => {
+    const schema = z.object({
+      productId: z.string().min(1),
+      newPrice: z.number().positive(),
+      newCostPrice: z.number().nonnegative().optional(),
+      sourceName: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Geçersiz fiyat güncelleme isteği.' });
+    }
+    const db = getDb();
+    const businessId = req.authUser!.businessId;
+    const row = db
+      .prepare('SELECT id, name, price, cost_price FROM products WHERE id = ? AND business_id = ? AND status = \'active\'')
+      .get(parsed.data.productId, businessId) as { id: string; name: string; price: number; cost_price: number } | undefined;
+    if (!row) {
+      return res.status(404).json({ error: 'Ürün bulunamadı.' });
+    }
+
+    const now = Date.now();
+    const nextPrice = Number(parsed.data.newPrice.toFixed(2));
+    const nextCost =
+      typeof parsed.data.newCostPrice === 'number' && parsed.data.newCostPrice > 0
+        ? Number(parsed.data.newCostPrice.toFixed(2))
+        : row.cost_price;
+
+    runInTransaction(() => {
+      db.prepare('UPDATE products SET price = ?, cost_price = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
+        nextPrice,
+        nextCost,
+        now,
+        row.id,
+        businessId
+      );
+      if (row.price !== nextPrice) {
+        db.prepare(
+          `INSERT INTO price_history (id, product_id, price_type, old_price, new_price, recorded_at)
+           VALUES (?, ?, 'pos_sale', ?, ?, ?)`
+        ).run(`ph-${now}-${Math.random().toString(36).slice(2, 7)}`, row.id, row.price, nextPrice, now);
       }
-      try {
-        unitConversions = JSON.parse(r.unit_conversions_json || '{}');
-      } catch {
-        unitConversions = {};
-      }
-      return {
-        ...r,
-        sectorKey: r.sectorKey || 'market',
-        isWeighable: Boolean(r.isWeighable),
-        hasSerialImei: Boolean(r.hasSerialImei),
-        hasLotTracking: Boolean(r.hasLotTracking),
-        favorite: Boolean(r.favorite),
-        attributes,
-        unitConversions,
-        vatRate: r.vatRate === 1 || r.vatRate === 20 ? r.vatRate : 10,
-      };
-    })
-  );
+      writeAuditLog({
+        businessId,
+        userId: req.authUser!.id,
+        username: req.authUser!.username,
+        action: 'PRODUCT_SCRAPED_PRICE_APPLIED',
+        entityType: 'product',
+        entityId: row.id,
+        details: {
+          name: row.name,
+          oldPrice: row.price,
+          newPrice: nextPrice,
+          sourceName: parsed.data.sourceName || 'Otonom Piyasa Fiyatı',
+        },
+      });
+    });
+
+    res.json({ ok: true, productId: row.id, oldPrice: row.price, newPrice: nextPrice, costPrice: nextCost, updatedAt: now });
+  }
+);
+
+app.get('/api/products/barcode-lookup/:barcode', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+  try {
+    const rawBarcode = String(req.params.barcode || '').trim();
+    if (!rawBarcode || rawBarcode.length > 64) {
+      return res.status(400).json({ error: 'Geçersiz barkod parametresi.' });
+    }
+    const allowExternal = req.query.external !== '0' && req.query.external !== 'false';
+    const result = await lookupProductByBarcode(rawBarcode, req.authUser!.businessId, {
+      allowExternal,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Barkod ürün bilgisi sorgulanamadı.' });
+  }
 });
 
 const PosProductSchema = z.object({
@@ -1524,8 +1949,137 @@ app.post('/api/products/upsert', requireAuth, requireActiveLicense, requirePermi
   res.json({ ok: true, id: p.id });
 });
 
+const BulkProductsSchema = z.object({
+  products: z.array(PosProductSchema).min(1).max(2500),
+});
+
+app.post('/api/products/bulk-upsert', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager' || u.role === 'warehouse' || u.permissions.canEditPrice), (req: AuthenticatedRequest, res) => {
+  const parsed = BulkProductsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz toplu ürün verisi', details: parsed.error.flatten() });
+  }
+  const now = Date.now();
+  const db = getDb();
+  const businessId = req.authUser!.businessId;
+  const defaultSector = getBusinessProfile(businessId).primarySector || 'market';
+
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedForeignCount = 0;
+
+  runInTransaction(() => {
+    const checkOwnerStmt = db.prepare('SELECT business_id FROM products WHERE id = ?');
+    const upsertStmt = db.prepare(
+      `INSERT INTO products (
+        id, business_id, sector_key, barcode, plu_code, manufacturer_code, name, normalized_name,
+        brand, model, category_name, unit, price, cost_price, vat_rate, stock, min_stock_alert, expiry_date,
+        is_weighable, has_serial_imei, has_lot_tracking, attributes_json, unit_conversions_json,
+        favorite, emoji, image, status, confidence_score, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 100, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        sector_key = excluded.sector_key,
+        barcode = excluded.barcode,
+        plu_code = excluded.plu_code,
+        manufacturer_code = excluded.manufacturer_code,
+        name = excluded.name,
+        normalized_name = excluded.normalized_name,
+        brand = excluded.brand,
+        model = excluded.model,
+        category_name = excluded.category_name,
+        unit = excluded.unit,
+        price = excluded.price,
+        cost_price = excluded.cost_price,
+        vat_rate = excluded.vat_rate,
+        stock = excluded.stock,
+        min_stock_alert = excluded.min_stock_alert,
+        expiry_date = excluded.expiry_date,
+        is_weighable = excluded.is_weighable,
+        has_serial_imei = excluded.has_serial_imei,
+        has_lot_tracking = excluded.has_lot_tracking,
+        attributes_json = excluded.attributes_json,
+        unit_conversions_json = excluded.unit_conversions_json,
+        favorite = excluded.favorite,
+        emoji = excluded.emoji,
+        image = excluded.image,
+        updated_at = excluded.updated_at`
+    );
+    const barcodeStmt = db.prepare(
+      `INSERT OR IGNORE INTO product_barcodes (id, product_id, barcode, barcode_type, is_primary, is_verified, created_at)
+       VALUES (?, ?, ?, 'EAN13', 1, 1, ?)`
+    );
+    const stockStmt = db.prepare(
+      `INSERT INTO warehouse_stocks (warehouse_id, product_id, quantity, updated_at)
+       VALUES ('wh-main', ?, ?, ?)
+       ON CONFLICT(warehouse_id, product_id) DO UPDATE SET quantity = excluded.quantity, updated_at = excluded.updated_at`
+    );
+
+    for (const p of parsed.data.products) {
+      const owner = checkOwnerStmt.get(p.id) as { business_id: string } | undefined;
+      if (owner && owner.business_id !== businessId) {
+        skippedForeignCount++;
+        continue;
+      }
+
+      upsertStmt.run(
+        p.id,
+        businessId,
+        p.sectorKey || defaultSector,
+        p.barcode,
+        p.pluCode || null,
+        p.manufacturerCode || null,
+        p.name,
+        normalizeTurkishText(p.name),
+        p.brand || null,
+        p.model || null,
+        p.category,
+        p.unit,
+        p.price,
+        p.costPrice,
+        p.vatRate,
+        p.stock,
+        p.minStockAlert,
+        p.expiryDate || null,
+        p.isWeighable ? 1 : 0,
+        p.hasSerialImei ? 1 : 0,
+        p.hasLotTracking ? 1 : 0,
+        JSON.stringify({ ...(p.attributes || {}), source: 'stock_card_import', priorityLocked: '1' }),
+        JSON.stringify(p.unitConversions || {}),
+        p.favorite ? 1 : 0,
+        p.emoji || null,
+        p.image || null,
+        now,
+        now
+      );
+
+      barcodeStmt.run(`bc-${p.id}`, p.id, p.barcode, now);
+      stockStmt.run(p.id, p.stock, now);
+
+      if (owner) updatedCount++;
+      else createdCount++;
+    }
+
+    writeAuditLog({
+      businessId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      action: 'PRODUCTS_BULK_IMPORTED',
+      entityType: 'product',
+      entityId: `bulk-${now}`,
+      details: { createdCount, updatedCount, skippedForeignCount },
+    });
+  });
+
+  res.json({
+    ok: true,
+    createdCount,
+    updatedCount,
+    skippedForeignCount,
+    totalProcessed: createdCount + updatedCount,
+  });
+});
+
 app.delete('/api/products/:id', requireAuth, requireActiveLicense, requirePermission((u) => u.role === 'admin' || u.role === 'branch_manager'), (req: AuthenticatedRequest, res) => {
-  const { id } = req.params;
+  const id = String(req.params.id || '');
   if (!id || id.length > 80) return res.status(400).json({ error: 'Geçersiz ürün kimliği' });
   const db = getDb();
   const result = db
@@ -2502,6 +3056,43 @@ app.post('/api/assistant/tts', requireAuth, requireActiveLicense, async (req, re
   res.json(audioRes);
 });
 
+const publicTtsRateMap = new Map<string, { count: number; resetAt: number }>();
+app.post('/api/assistant/public-tts', async (req, res) => {
+  const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const now = Date.now();
+  const bucket = publicTtsRateMap.get(clientIp);
+  if (!bucket || now > bucket.resetAt) {
+    publicTtsRateMap.set(clientIp, { count: 1, resetAt: now + 60_000 });
+  } else {
+    if (bucket.count >= 20) {
+      return res.status(429).json({ error: 'Çok fazla ses isteği gönderildi, lütfen kısa süre bekleyin.' });
+    }
+    bucket.count += 1;
+  }
+
+  const schema = z.object({
+    phraseKey: z.string().min(1).max(64),
+    voiceName: z.string().max(32).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Geçersiz ses anahtarı.' });
+  }
+  if (!Object.prototype.hasOwnProperty.call(PUBLIC_HELPER_PHRASES, parsed.data.phraseKey)) {
+    return res.status(400).json({ error: 'İzin verilmeyen ses anahtarı.' });
+  }
+  const safeKey = parsed.data.phraseKey as PublicHelperPhraseKey;
+  const audioRes = await synthesizeAssistantVoice(
+    PUBLIC_HELPER_PHRASES[safeKey],
+    parsed.data.voiceName || 'Kore'
+  );
+  if (!audioRes.ok) {
+    const { statusCode, ...payload } = audioRes;
+    return res.status(statusCode || 502).json(payload);
+  }
+  res.json(audioRes);
+});
+
 app.get('/api/images/product/:productId', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
     .prepare(
@@ -2939,7 +3530,7 @@ app.get('/api/hardware/devices', requireAuth, requireActiveLicense, (req: Authen
   });
 });
 
-app.delete('/api/hardware/devices/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.delete('/api/hardware/devices/:id', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const businessId = req.authUser!.businessId;
   const info = getDb()
     .prepare('DELETE FROM hardware_devices WHERE id = ? AND business_id = ?')
@@ -2963,7 +3554,7 @@ app.get('/api/hardware/config', requireAuth, requireActiveLicense, (req: Authent
   res.json(getHardwareConfigsForBusiness(businessId));
 });
 
-app.post('/api/hardware/config', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/config', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     key: z.enum(['scale', 'printer', 'okc', 'scanner', 'drawer', 'vfd']),
     config: z.record(z.string(), z.unknown()),
@@ -3025,7 +3616,7 @@ app.post('/api/hardware/scan', requireAuth, requireActiveLicense, async (req: Au
       productName: dev.productName,
       portPath: dev.portPath,
     });
-    const recommended = match.matchedModels[0];
+    const recommended = match.confidence >= 55 ? match.matchedModels[0] : undefined;
     return {
       id: `${dev.source}:${vid || '0000'}:${pid || '0000'}:${idx}`,
       detectionSource: (dev.source === 'browser_serial' ? 'browser_serial' : 'browser_usb') as
@@ -3040,7 +3631,7 @@ app.post('/api/hardware/scan', requireAuth, requireActiveLicense, async (req: Au
       manufacturer: dev.manufacturer || match.vendorDescriptor?.vendorName,
       productName: dev.productName || match.vendorDescriptor?.chipsetOrBrand,
       chipsetLabel: match.vendorDescriptor?.chipsetOrBrand,
-      confidence: Math.max(match.confidence, 50),
+      confidence: match.confidence,
       reason: match.reason,
       recommendedModel: recommended,
       candidateModels: match.matchedModels,
@@ -3234,7 +3825,7 @@ function persistHardwareInstallBatch(
   };
 }
 
-app.post('/api/hardware/auto-install', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/auto-install', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const payloadSchema = z.object({
     devices: z.array(HardwareInstallItemSchema).min(1).max(20),
   });
@@ -3253,7 +3844,7 @@ app.post('/api/hardware/auto-install', requireAuth, requireActiveLicense, (req: 
   res.json({ ok: true, ...persisted });
 });
 
-app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     browserDevices: z
       .array(
@@ -3277,7 +3868,7 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async
       )
       .max(24)
       .optional(),
-    includeSectorBaselineIfEmpty: z.boolean().default(true),
+    includeSectorBaselineIfEmpty: z.boolean().default(false),
   });
 
   const parsed = schema.safeParse(req.body || {});
@@ -3298,7 +3889,7 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async
       productName: dev.productName,
       portPath: dev.portPath,
     });
-    const recommended = match.matchedModels[0];
+    const recommended = match.confidence >= 55 ? match.matchedModels[0] : undefined;
     return {
       id: `${dev.source}:${vid || '0000'}:${pid || '0000'}:${idx}`,
       detectionSource: (dev.source === 'browser_serial' ? 'browser_serial' : 'browser_usb') as
@@ -3313,7 +3904,7 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async
       manufacturer: dev.manufacturer || match.vendorDescriptor?.vendorName,
       productName: dev.productName || match.vendorDescriptor?.chipsetOrBrand,
       chipsetLabel: match.vendorDescriptor?.chipsetOrBrand,
-      confidence: Math.max(match.confidence, 50),
+      confidence: match.confidence,
       reason: match.reason,
       recommendedModel: recommended,
       candidateModels: match.matchedModels,
@@ -3368,6 +3959,8 @@ app.post('/api/hardware/ai-auto-setup', requireAuth, requireActiveLicense, async
   res.json({
     ok: true,
     aiEngineUsed: aiPlan.aiEngineUsed,
+    aiModelUsed: aiPlan.aiModelUsed,
+    aiWarning: aiPlan.aiWarning,
     summary: aiPlan.summary,
     osPlatform: process.platform,
     hostPortsCount: hostEntries.length,
@@ -3517,6 +4110,12 @@ function upsertScaleProfileHandler(req: AuthenticatedRequest, res: Response, for
 
   const now = Date.now();
   const id = d.id || `scl-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const existingOwner = getDb()
+    .prepare('SELECT business_id FROM scale_plu_profiles WHERE id = ?')
+    .get(id) as { business_id: string } | undefined;
+  if (existingOwner && existingOwner.business_id !== bizId) {
+    return res.status(403).json({ error: 'Başka işletmeye ait terazi profiline müdahale engellendi.' });
+  }
   const existing = getDb()
     .prepare('SELECT * FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
     .get(id, bizId) as ScalePluProfileRow | undefined;
@@ -3545,7 +4144,8 @@ function upsertScaleProfileHandler(req: AuthenticatedRequest, res: Response, for
          protocol = excluded.protocol,
          settings_json = excluded.settings_json,
          is_active = excluded.is_active,
-         updated_at = excluded.updated_at`
+         updated_at = excluded.updated_at
+       WHERE scale_plu_profiles.business_id = excluded.business_id`
     )
     .run(
       id,
@@ -3588,15 +4188,15 @@ app.get('/api/hardware/scales', requireAuth, requireActiveLicense, (req: Authent
   res.json(rows.map((r) => mapScaleProfileRow(r, businessName)));
 });
 
-app.post('/api/hardware/scales', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/scales', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   upsertScaleProfileHandler(req, res);
 });
 
-app.put('/api/hardware/scales/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.put('/api/hardware/scales/:id', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   upsertScaleProfileHandler(req, res, String(req.params.id));
 });
 
-app.delete('/api/hardware/scales/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.delete('/api/hardware/scales/:id', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const resDel = getDb()
     .prepare('DELETE FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
     .run(req.params.id, req.authUser!.businessId);
@@ -3613,7 +4213,7 @@ app.get('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, (
   res.json({ scaleId: req.params.id, hotkeys });
 });
 
-app.put('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.put('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     assignments: z
       .array(
@@ -3640,7 +4240,7 @@ app.put('/api/hardware/scales/:id/hotkeys', requireAuth, requireActiveLicense, (
   res.json({ ok: true, hotkeys });
 });
 
-app.post('/api/hardware/scales/sync-plu', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/scales/sync-plu', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canEditPrice), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     scaleIds: z.array(z.string().max(80)).optional(),
     productIds: z.array(z.string().max(80)).optional(),
@@ -3683,6 +4283,16 @@ app.post('/api/hardware/scales/program', requireAuth, requireActiveLicense, asyn
   if (!parsed.success) {
     return res.status(400).json({ error: 'Geçersiz terazi programlama komutu' });
   }
+  const user = req.authUser!;
+  if (parsed.data.action === 'clear_plu' || parsed.data.action === 'sync_settings') {
+    if (!user.permissions.canAccessSettings) {
+      return res.status(403).json({ error: 'Terazi ayarlarını veya hafızasını değiştirme yetkiniz yok.' });
+    }
+  } else if (parsed.data.action !== 'zero' && parsed.data.action !== 'tare' && parsed.data.action !== 'test_label') {
+    if (!user.permissions.canAccessSettings && !user.permissions.canEditPrice) {
+      return res.status(403).json({ error: 'Terazi programlama işlemi için yetkiniz yok.' });
+    }
+  }
   const summary = await programScaleTargets({
     businessId: req.authUser!.businessId,
     action: parsed.data.action as ScaleProgramAction,
@@ -3694,7 +4304,7 @@ app.post('/api/hardware/scales/program', requireAuth, requireActiveLicense, asyn
   res.json(summary);
 });
 
-app.post('/api/hardware/scales/quick-price', requireAuth, requireActiveLicense, async (req: AuthenticatedRequest, res) => {
+app.post('/api/hardware/scales/quick-price', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canEditPrice || u.permissions.canAccessSettings), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     updates: z
       .array(
@@ -3748,6 +4358,12 @@ app.post('/api/hardware/scales/:id/client-sync-report', requireAuth, requireActi
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Geçersiz istemci aktarım raporu' });
+  }
+  const ownedScale = getDb()
+    .prepare('SELECT id FROM scale_plu_profiles WHERE id = ? AND business_id = ?')
+    .get(String(req.params.id), req.authUser!.businessId);
+  if (!ownedScale) {
+    return res.status(404).json({ error: 'Terazi profili bulunamadı' });
   }
   recordClientScaleSyncResult({
     businessId: req.authUser!.businessId,
@@ -3975,7 +4591,8 @@ app.get('/api/scraper/jobs', requireAuth, requireActiveLicense, (req: Authentica
 });
 
 app.post('/api/scraper/jobs/:id/:action', requireAuth, requireActiveLicense, requirePermission((u) => u.permissions.canRunScraper), (req: AuthenticatedRequest, res) => {
-  const { id, action } = req.params;
+  const id = String(req.params.id || '');
+  const action = String(req.params.action || '');
   const ownedJob = getDb()
     .prepare('SELECT id, source_id FROM scraper_jobs WHERE id = ? AND business_id = ?')
     .get(id, req.authUser!.businessId) as { id: string; source_id: string | null } | undefined;
@@ -4380,7 +4997,7 @@ app.post('/api/scraper/sectors-blueprint/approve', requireAuth, requireActiveLic
 // 8.6 DIGITAL QR RECEIPTS, EXPENSES, ACCOUNTING, PO, PRICING, ORDERS, WHATSAPP
 // ============================================================================
 app.post('/api/receipts/:saleId/share', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const created = createOrGetDigitalReceipt(req.params.saleId, req.authUser!.businessId);
+  const created = createOrGetDigitalReceipt(String(req.params.saleId || ''), req.authUser!.businessId);
   if (!created) return res.status(404).json({ error: 'Satış fişi bulunamadı' });
   res.json({ ok: true, token: created.token, createdAt: created.createdAt });
 });
@@ -4415,24 +5032,41 @@ app.post('/api/expenses', requireAuth, requireActiveLicense, (req: Authenticated
   res.status(201).json(created);
 });
 
-app.delete('/api/expenses/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const deleted = deleteExpense(req.authUser!.businessId, req.params.id);
-  res.json({ ok: true, deleted });
-});
+app.delete(
+  '/api/expenses/:id',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canManageBackups || u.role === 'accounting' || u.role === 'branch_manager'),
+  (req: AuthenticatedRequest, res) => {
+    const deleted = deleteExpense(req.authUser!.businessId, String(req.params.id || ''));
+    res.json({ ok: true, deleted });
+  }
+);
 
-app.get('/api/reports/accounting-export', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const format = req.query.format === 'xml' ? 'xml' : 'csv';
-  const exported = buildAccountingExport(req.authUser!.businessId, format);
-  res.setHeader('Content-Type', exported.mimeType);
-  res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
-  res.send(exported.body);
-});
+app.get(
+  '/api/reports/accounting-export',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canManageBackups || u.role === 'accounting' || u.role === 'branch_manager'),
+  (req: AuthenticatedRequest, res) => {
+    const format = req.query.format === 'xml' ? 'xml' : 'csv';
+    const exported = buildAccountingExport(req.authUser!.businessId, format);
+    res.setHeader('Content-Type', exported.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.body);
+  }
+);
 
 app.get('/api/reports/cashier-performance', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   res.json(getCashierPerformanceStats(req.authUser!.businessId));
 });
 
-app.get('/api/reports/remote-summary', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
+app.get(
+  '/api/reports/remote-summary',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings || u.permissions.canManageBackups || u.role === 'accounting' || u.role === 'branch_manager'),
+  (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const bizId = req.authUser!.businessId;
   const salesRow = db
@@ -4502,109 +5136,176 @@ app.post('/api/security/anomalies', requireAuth, requireActiveLicense, (req: Aut
   res.status(201).json(created);
 });
 
-app.patch('/api/security/anomalies/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const schema = z.object({
-    status: z.enum(['open', 'resolved', 'dismissed']).optional(),
-    frameSnapshotRef: z.string().max(250000).nullable().optional(),
-  });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme' });
-  const updated = updateAnomalyEvent({
-    businessId: req.authUser!.businessId,
-    anomalyId: req.params.id,
-    status: parsed.data.status,
-    frameSnapshotRef: parsed.data.frameSnapshotRef,
-  });
-  if (!updated) return res.status(404).json({ error: 'Anomali kaydı bulunamadı' });
-  res.json(updated);
-});
-
-app.get('/api/support/remote-session', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const now = Date.now();
-  const active = getDb()
-    .prepare(
-      `SELECT * FROM remote_support_sessions
-       WHERE business_id = ? AND status = 'active' AND expires_at > ?
-       ORDER BY created_at DESC LIMIT 1`
-    )
-    .get(req.authUser!.businessId, now);
-  res.json(active || null);
-});
-
-app.get('/api/support/remote-status', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const db = getDb();
-  res.json({
-    controlServerUrl: getControlServerUrlSetting(db),
-    latestNotice: getLatestSupportNotice(req.authUser!.businessId, db),
-  });
-});
-
-app.put('/api/support/control-server', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const schema = z.object({ controlServerUrl: z.string().max(300) });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kontrol sunucusu adresi' });
-  try {
-    const saved = setControlServerUrlSetting(parsed.data.controlServerUrl);
-    res.json({ ok: true, controlServerUrl: saved });
-  } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Kontrol sunucusu kaydedilemedi' });
+app.patch(
+  '/api/security/anomalies/:id',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canApproveRefundVoid || u.permissions.canAccessSettings),
+  (req: AuthenticatedRequest, res) => {
+    const schema = z.object({
+      status: z.enum(['open', 'resolved', 'dismissed']).optional(),
+      frameSnapshotRef: z.string().max(250000).nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme' });
+    const updated = updateAnomalyEvent({
+      businessId: req.authUser!.businessId,
+      anomalyId: String(req.params.id || ''),
+      status: parsed.data.status,
+      frameSnapshotRef: parsed.data.frameSnapshotRef,
+    });
+    if (!updated) return res.status(404).json({ error: 'Anomali kaydı bulunamadı' });
+    res.json(updated);
   }
-});
+);
 
-app.post('/api/support/remote-session', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const schema = z.object({
-    scope: z.enum(['read_diagnostics', 'full_assisted']).default('read_diagnostics'),
-    durationMinutes: z.number().int().min(10).max(240).default(60),
-  });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz destek oturum isteği' });
-  const db = getDb();
-  const now = Date.now();
-  const bizId = req.authUser!.businessId;
-  db.prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE business_id = ? AND status = 'active'")
-    .run(now, bizId);
-  const id = `sup-${now}-${crypto.randomBytes(2).toString('hex')}`;
-  const sessionCode = `TG-SUP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-  const expiresAt = now + parsed.data.durationMinutes * 60_000;
-  db.prepare(
-    `INSERT INTO remote_support_sessions (id, business_id, session_code, scope, granted_by, status, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
-  ).run(id, bizId, sessionCode, parsed.data.scope, req.authUser!.username, expiresAt, now);
-  writeAuditLog({
-    businessId: bizId,
-    userId: req.authUser!.id,
-    username: req.authUser!.username,
-    action: 'REMOTE_SUPPORT_GRANTED',
-    entityType: 'support',
-    entityId: id,
-    details: { sessionCode, scope: parsed.data.scope, expiresAt },
-  });
-  runCustomerSupportOutboundSyncOnce(db).catch(() => {});
-  res.status(201).json(db.prepare('SELECT * FROM remote_support_sessions WHERE id = ?').get(id));
-});
+app.get(
+  '/api/support/remote-session',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings),
+  (req: AuthenticatedRequest, res) => {
+    const now = Date.now();
+    const active = getDb()
+      .prepare(
+        `SELECT id, business_id, session_code, scope, granted_by, status, expires_at, revoked_at, created_at
+         FROM remote_support_sessions
+         WHERE business_id = ? AND status = 'active' AND expires_at > ?
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(req.authUser!.businessId, now);
+    res.json(active || null);
+  }
+);
 
-app.delete('/api/support/remote-session/:id', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
-  const now = Date.now();
-  const db = getDb();
-  const existing = db
-    .prepare('SELECT session_code FROM remote_support_sessions WHERE id = ? AND business_id = ?')
-    .get(req.params.id, req.authUser!.businessId) as { session_code: string } | undefined;
-  const r = db
-    .prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE id = ? AND business_id = ?")
-    .run(now, req.params.id, req.authUser!.businessId);
-  if (existing?.session_code) {
-    revokeRemoteAgentNode(existing.session_code, db);
-    const controlUrl = getControlServerUrlSetting(db);
-    if (controlUrl) {
-      fetch(`${controlUrl}/api/remote-agent/revoke`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionCode: existing.session_code }),
-      }).catch(() => {});
+app.get(
+  '/api/support/remote-status',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings),
+  (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    res.json({
+      controlServerUrl: getControlServerUrlSetting(db, req.authUser!.businessId),
+      latestNotice: getLatestSupportNotice(req.authUser!.businessId, db),
+    });
+  }
+);
+
+app.put(
+  '/api/support/control-server',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.role === 'admin'),
+  async (req: AuthenticatedRequest, res) => {
+    const schema = z.object({ controlServerUrl: z.string().max(300) });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'Geçersiz kontrol sunucusu adresi' });
+    try {
+      const saved = await validateAndSetControlServerUrlSetting(
+        parsed.data.controlServerUrl,
+        getDb(),
+        req.authUser!.businessId
+      );
+      res.json({ ok: true, controlServerUrl: saved });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Kontrol sunucusu kaydedilemedi' });
     }
   }
-  res.json({ ok: true, revoked: r.changes > 0 });
-});
+);
+
+app.post(
+  '/api/support/remote-session',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings),
+  (req: AuthenticatedRequest, res) => {
+    const schema = z.object({
+      scope: z.enum(['read_diagnostics', 'full_assisted']).default('read_diagnostics'),
+      durationMinutes: z.number().int().min(10).max(240).default(60),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'Geçersiz destek oturum isteği' });
+    if (parsed.data.scope === 'full_assisted' && req.authUser!.role !== 'admin') {
+      return res.status(403).json({ error: 'Tam yetkili uzaktan destek izni yalnızca yönetici tarafından verilebilir.' });
+    }
+    const db = getDb();
+    const now = Date.now();
+    const bizId = req.authUser!.businessId;
+    db.prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE business_id = ? AND status = 'active'")
+      .run(now, bizId);
+    const id = `sup-${now}-${crypto.randomBytes(2).toString('hex')}`;
+    const sessionCode = `TG-SUP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const expiresAt = now + parsed.data.durationMinutes * 60_000;
+    const rawAgentToken = crypto.randomBytes(24).toString('hex');
+    const agentTokenHash = hashRemoteAgentToken(rawAgentToken);
+    const agentTokenEnc = encryptForTenant(rawAgentToken, bizId);
+    db.prepare(
+      `INSERT INTO remote_support_sessions (id, business_id, session_code, scope, granted_by, status, expires_at, agent_token_hash, agent_token_enc, created_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`
+    ).run(id, bizId, sessionCode, parsed.data.scope, req.authUser!.username, expiresAt, agentTokenHash, agentTokenEnc, now);
+    writeAuditLog({
+      businessId: bizId,
+      userId: req.authUser!.id,
+      username: req.authUser!.username,
+      action: 'REMOTE_SUPPORT_GRANTED',
+      entityType: 'support',
+      entityId: id,
+      details: { sessionCode, scope: parsed.data.scope, expiresAt },
+    });
+    runCustomerSupportOutboundSyncOnce(db).catch(() => {});
+    res.status(201).json(
+      db
+        .prepare(
+          'SELECT id, business_id, session_code, scope, granted_by, status, expires_at, revoked_at, created_at FROM remote_support_sessions WHERE id = ?'
+        )
+        .get(id)
+    );
+  }
+);
+
+app.delete(
+  '/api/support/remote-session/:id',
+  requireAuth,
+  requireActiveLicense,
+  requirePermission((u) => u.permissions.canAccessSettings),
+  (req: AuthenticatedRequest, res) => {
+    const now = Date.now();
+    const db = getDb();
+    const bizId = req.authUser!.businessId;
+    const existing = db
+      .prepare('SELECT session_code, agent_token_enc FROM remote_support_sessions WHERE id = ? AND business_id = ?')
+      .get(req.params.id, bizId) as { session_code: string; agent_token_enc: string | null } | undefined;
+    const r = db
+      .prepare("UPDATE remote_support_sessions SET status = 'revoked', revoked_at = ? WHERE id = ? AND business_id = ?")
+      .run(now, req.params.id, bizId);
+    if (existing?.session_code) {
+      revokeRemoteAgentNode(existing.session_code, db);
+      const controlUrl = getControlServerUrlSetting(db, bizId);
+      if (controlUrl) {
+        let agentToken = '';
+        if (existing.agent_token_enc) {
+          try {
+            agentToken = decryptForTenant(existing.agent_token_enc, bizId);
+          } catch {
+            agentToken = '';
+          }
+        }
+        const sharedKey = process.env.TG_POS_REMOTE_AGENT_KEY?.trim();
+        safeFetchNoSsrf(`${controlUrl}/api/remote-agent/revoke`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(agentToken ? { 'X-TG-Agent-Token': agentToken } : {}),
+            ...(sharedKey ? { 'X-TG-Agent-Key': sharedKey } : {}),
+          },
+          body: JSON.stringify({ sessionCode: existing.session_code }),
+        }).catch(() => {});
+      }
+    }
+    res.json({ ok: true, revoked: r.changes > 0 });
+  }
+);
 
 app.get('/api/orders', requireAuth, requireActiveLicense, (req: AuthenticatedRequest, res) => {
   const rows = getDb()
@@ -4646,7 +5347,7 @@ app.patch('/api/customers/:id/whatsapp-optin', requireAuth, requireActiveLicense
   const schema = z.object({ optIn: z.boolean() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz opt-in değeri' });
-  const updated = setCustomerWhatsappOptIn(req.authUser!.businessId, req.params.id, parsed.data.optIn);
+  const updated = setCustomerWhatsappOptIn(req.authUser!.businessId, String(req.params.id || ''), parsed.data.optIn);
   if (!updated) return res.status(404).json({ error: 'Müşteri bulunamadı' });
   res.json({ ok: true, optIn: parsed.data.optIn });
 });
@@ -4776,13 +5477,66 @@ app.post('/api/admin-panel/licenses/generate', requireAdminConsoleAuth, (req, re
     count: z.number().int().min(1).max(50).default(1),
     plan: z.enum(['PRO_SINGLE', 'PRO_MULTI', 'ENTERPRISE_22']).default('ENTERPRISE_22'),
     customerName: z.string().max(120).optional(),
+    contactPhone: z.string().max(40).optional(),
+    contactEmail: z.string().max(120).optional(),
     notes: z.string().max(300).optional(),
     maxActivations: z.number().int().min(1).max(100).default(1),
     expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
+    account: z
+      .object({
+        username: z.string().min(3).max(40).regex(/^[a-zA-Z0-9._-]+$/),
+        fullName: z.string().max(80).optional(),
+        password: z.string().min(6).max(120),
+        role: z.enum(['admin', 'branch_manager', 'cashier', 'warehouse', 'accounting']).optional(),
+      })
+      .optional(),
   });
   const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz lisans üretim parametreleri' });
-  const generated = generateOfficialLicenses(parsed.data);
+  if (!parsed.success) {
+    const firstMsg = parsed.error.issues[0]?.message || 'Geçersiz lisans üretim parametreleri';
+    return res.status(400).json({ error: firstMsg });
+  }
+  if (parsed.data.account && parsed.data.count > 1) {
+    return res.status(400).json({
+      error: 'Müşteri hesabı (kullanıcı adı/şifre) aynı anda yalnızca 1 lisans üretirken atanabilir.',
+    });
+  }
+
+  const db = getDb();
+  const generated = generateOfficialLicenses(parsed.data, db);
+
+  if (parsed.data.account && generated.length === 1) {
+    const attach = updateAdminLicenseFull(
+      generated[0].id,
+      {
+        customerName: parsed.data.customerName || undefined,
+        contactPhone: parsed.data.contactPhone || undefined,
+        contactEmail: parsed.data.contactEmail || undefined,
+        account: {
+          username: parsed.data.account.username,
+          fullName: parsed.data.account.fullName || parsed.data.customerName || parsed.data.account.username,
+          password: parsed.data.account.password,
+          role: parsed.data.account.role || 'admin',
+          isActive: true,
+        },
+      },
+      db
+    );
+    if (!attach.ok) {
+      db.prepare('DELETE FROM licenses WHERE id = ?').run(generated[0].id);
+      return res.status(attach.statusCode).json({ error: attach.error });
+    }
+    return res.status(201).json({
+      ok: true,
+      licenses: generated.map((g) => ({
+        ...g,
+        username: attach.username || null,
+        customerName: parsed.data.customerName || null,
+        status: attach.status,
+      })),
+    });
+  }
+
   res.status(201).json({ ok: true, licenses: generated });
 });
 
@@ -5006,25 +5760,48 @@ app.patch('/api/admin-panel/licenses/:id', requireAdminConsoleAuth, (req, res) =
     status: z.enum(['available', 'active', 'suspended', 'revoked']).optional(),
     plan: z.enum(['PRO_SINGLE', 'PRO_MULTI', 'ENTERPRISE_22']).optional(),
     customerName: z.string().max(120).nullable().optional(),
+    contactPhone: z.string().max(40).nullable().optional(),
+    contactEmail: z.string().max(120).nullable().optional(),
     notes: z.string().max(300).nullable().optional(),
     maxActivations: z.number().int().min(1).max(100).optional(),
     expiresAt: z.number().nullable().optional(),
     suspendedReason: z.string().max(240).nullable().optional(),
+    account: z
+      .object({
+        username: z.string().max(40).optional(),
+        fullName: z.string().max(80).optional(),
+        password: z.string().max(120).optional(),
+        businessName: z.string().max(120).optional(),
+        role: z.enum(['admin', 'branch_manager', 'cashier', 'warehouse', 'accounting']).optional(),
+        isActive: z.boolean().optional(),
+        unlockAccount: z.boolean().optional(),
+      })
+      .optional(),
   });
   const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz güncelleme verisi' });
-  const updated = updateAdminLicense(req.params.id, parsed.data);
-  if (!updated) return res.status(404).json({ error: 'Lisans bulunamadı' });
-  res.json({ ok: true });
+  if (!parsed.success) {
+    const firstMsg = parsed.error.issues[0]?.message || 'Geçersiz güncelleme verisi';
+    return res.status(400).json({ error: firstMsg });
+  }
+  const result = updateAdminLicenseFull(String(req.params.id || ''), parsed.data);
+  if (!result.ok) {
+    return res.status(result.statusCode).json({ error: result.error });
+  }
+  res.json({
+    ok: true,
+    userId: result.userId || null,
+    username: result.username || null,
+    status: result.status,
+  });
 });
 
 app.delete('/api/admin-panel/licenses/:id/bindings/:bindingId', requireAdminConsoleAuth, (req, res) => {
-  const ok = unbindLicenseDevice({ licenseId: req.params.id, bindingId: req.params.bindingId });
+  const ok = unbindLicenseDevice({ licenseId: String(req.params.id || ''), bindingId: String(req.params.bindingId || '') });
   res.json({ ok });
 });
 
 app.post('/api/admin-panel/licenses/:id/reset-bindings', requireAdminConsoleAuth, (req, res) => {
-  const ok = unbindLicenseDevice({ licenseId: req.params.id });
+  const ok = unbindLicenseDevice({ licenseId: String(req.params.id || '') });
   res.json({ ok });
 });
 
@@ -5034,7 +5811,7 @@ app.get('/api/admin-panel/remote-sessions', requireAdminConsoleAuth, (_req, res)
 });
 
 app.get('/api/admin-panel/remote-sessions/:sessionCode', requireAdminConsoleAuth, async (req, res) => {
-  const detail = await getAdminRemoteSessionDetail(req.params.sessionCode);
+  const detail = await getAdminRemoteSessionDetail(String(req.params.sessionCode || ''));
   if (!detail) {
     return res.status(404).json({ error: 'Aktif destek oturumu bulunamadı veya süresi dolmuş.' });
   }
@@ -5051,6 +5828,10 @@ app.post('/api/admin-panel/remote-sessions/:sessionCode/command', requireAdminCo
       'update_feature_flags',
       'check_software_update',
       'send_support_notice',
+      'diagnose_and_reset_hardware',
+      'update_sector_config',
+      'sync_catalog_and_prices',
+      'trigger_remote_update',
     ]),
     payload: z.record(z.string(), z.any()).optional(),
   });
@@ -5059,7 +5840,7 @@ app.post('/api/admin-panel/remote-sessions/:sessionCode/command', requireAdminCo
 
   const adminUser = (req as any).adminConsoleUser?.username || 'admin';
   const out = await dispatchAdminRemoteCommand({
-    sessionCode: req.params.sessionCode,
+    sessionCode: String(req.params.sessionCode || ''),
     commandType: parsed.data.commandType,
     payload: parsed.data.payload,
     issuedBy: adminUser,
@@ -5069,14 +5850,214 @@ app.post('/api/admin-panel/remote-sessions/:sessionCode/command', requireAdminCo
 });
 
 app.post('/api/admin-panel/remote-sessions/:sessionCode/revoke', requireAdminConsoleAuth, (req, res) => {
-  revokeRemoteAgentNode(req.params.sessionCode);
+  revokeRemoteAgentNode(String(req.params.sessionCode || ''));
   res.json({ ok: true });
 });
 
+app.get('/api/admin-panel/system-overview', requireAdminConsoleAuth, (_req, res) => {
+  const db = getDb();
+  const now = Date.now();
+  const integrityRow = db.prepare('PRAGMA integrity_check').get() as Record<string, any> | undefined;
+  const integrity = String(integrityRow ? Object.values(integrityRow)[0] : 'unknown');
+
+  const safeCount = (sql: string, ...params: any[]) => {
+    try {
+      const r = db.prepare(sql).get(...params) as { c?: number } | undefined;
+      return Number(r?.c || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  let sectorBreakdown: Array<{ sectorKey: string; productCount: number }> = [];
+  try {
+    const rows = db
+      .prepare(
+        `SELECT COALESCE(NULLIF(TRIM(sector_key), ''), 'market') AS sector_key, COUNT(*) AS cnt
+         FROM products WHERE status = 'active'
+         GROUP BY sector_key ORDER BY cnt DESC`
+      )
+      .all() as Array<{ sector_key: string; cnt: number }>;
+    sectorBreakdown = rows.map((r) => ({
+      sectorKey: String(r.sector_key),
+      productCount: Number(r.cnt || 0),
+    }));
+  } catch {
+    sectorBreakdown = [];
+  }
+
+  let businessesList: Array<{ id: string; name: string; primarySector: string; productsCount: number; salesCount: number }> = [];
+  try {
+    const bizRows = db
+      .prepare(
+        `SELECT b.id, b.name, COALESCE(bp.primary_sector, 'market') AS primary_sector
+         FROM businesses b
+         LEFT JOIN business_profiles bp ON bp.business_id = b.id
+         ORDER BY b.created_at ASC LIMIT 50`
+      )
+      .all() as Array<{ id: string; name: string; primary_sector: string }>;
+    businessesList = bizRows.map((b) => ({
+      id: String(b.id),
+      name: String(b.name),
+      primarySector: String(b.primary_sector || 'market'),
+      productsCount: safeCount("SELECT COUNT(*) as c FROM products WHERE business_id = ? AND status = 'active'", b.id),
+      salesCount: safeCount('SELECT COUNT(*) as c FROM sales WHERE business_id = ?', b.id),
+    }));
+  } catch {
+    businessesList = [];
+  }
+
+  const updateInfo = getUpdateStatus();
+  let isolatedTenantsCount = 0;
+  try {
+    isolatedTenantsCount = listRegisteredTenants().filter((t) => t.tenantId !== 'biz-default').length;
+  } catch {
+    isolatedTenantsCount = 0;
+  }
+
+  res.json({
+    checkedAt: now,
+    appVersion: getInstalledAppVersion(),
+    dbPath: getDbPath(),
+    integrity,
+    healthy: integrity.toLowerCase() === 'ok',
+    counts: {
+      products: safeCount("SELECT COUNT(*) as c FROM products WHERE status = 'active'"),
+      categories: safeCount('SELECT COUNT(*) as c FROM product_categories'),
+      sales: safeCount('SELECT COUNT(*) as c FROM sales'),
+      customers: safeCount('SELECT COUNT(*) as c FROM customers'),
+      users: safeCount('SELECT COUNT(*) as c FROM users WHERE is_active = 1'),
+      lockedUsers: safeCount('SELECT COUNT(*) as c FROM users WHERE locked_until IS NOT NULL AND locked_until > ?', now),
+      licenses: safeCount('SELECT COUNT(*) as c FROM licenses'),
+      hardwareDevices: safeCount('SELECT COUNT(*) as c FROM hardware_devices'),
+      scaleProfiles: safeCount('SELECT COUNT(*) as c FROM scale_plu_profiles'),
+      scaleErrors: safeCount("SELECT COUNT(*) as c FROM scale_plu_profiles WHERE last_status = 'error' OR last_error IS NOT NULL"),
+      stuckScraperJobs: safeCount("SELECT COUNT(*) as c FROM scraper_jobs WHERE status = 'running'"),
+      isolatedTenants: isolatedTenantsCount,
+    },
+    sectorBreakdown,
+    businesses: businessesList,
+    update: {
+      currentVersion: updateInfo.currentVersion,
+      status: updateInfo.status,
+      channel: updateInfo.channel,
+      lastCheckedAt: updateInfo.lastCheckedAt,
+      latestVersion: updateInfo.availableUpdate?.version || null,
+      updateAvailable: Boolean(updateInfo.availableUpdate && updateInfo.status === 'update_available'),
+      lastError: updateInfo.lastError ? String(updateInfo.lastError).replace(/github/gi, 'Güncelleme sunucusu') : null,
+    },
+  });
+});
+
+app.post('/api/admin-panel/system-action', requireAdminConsoleAuth, async (req, res) => {
+  const schema = z.object({
+    action: z.enum([
+      'integrity_check',
+      'create_backup',
+      'check_updates',
+      'unlock_all_users',
+      'reset_stuck_jobs',
+      'reset_hardware_states',
+    ]),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Geçersiz sistem işlemi.' });
+
+  const db = getDb();
+  const now = Date.now();
+  const adminUser = (req as any).adminConsoleUser?.username || 'admin';
+
+  try {
+    let result: Record<string, any> = {};
+    switch (parsed.data.action) {
+      case 'integrity_check': {
+        const row = db.prepare('PRAGMA integrity_check').get() as Record<string, any> | undefined;
+        const val = String(row ? Object.values(row)[0] : 'unknown');
+        result = { integrity: val, healthy: val.toLowerCase() === 'ok', message: `SQLite bütünlük sonucu: ${val}` };
+        break;
+      }
+      case 'create_backup': {
+        const b = createEncryptedDatabaseBackup('admin-panel', getActiveTenantId());
+        result = { filename: b.filename, sizeBytes: b.sizeBytes, message: `Şifreli güvenlik yedeği alındı: ${b.filename}` };
+        break;
+      }
+      case 'check_updates': {
+        const upd = await checkForUpdates();
+        result = {
+          status: upd.status,
+          currentVersion: upd.currentVersion,
+          latestVersion: upd.availableUpdate?.version || upd.currentVersion,
+          updateAvailable: Boolean(upd.availableUpdate),
+          message: upd.availableUpdate
+            ? `Yeni sürüm bulundu: v ${upd.availableUpdate.version}`
+            : `Sistem güncel (v ${upd.currentVersion}).`,
+        };
+        break;
+      }
+      case 'unlock_all_users': {
+        const r = db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ?').run(now);
+        result = { unlocked: Number(r.changes || 0), message: `${Number(r.changes || 0)} kullanıcı kilidi sıfırlandı.` };
+        break;
+      }
+      case 'reset_stuck_jobs': {
+        const r = db
+          .prepare("UPDATE scraper_jobs SET status = 'failed', finished_at = ? WHERE status = 'running'")
+          .run(now);
+        result = { resetJobs: Number(r.changes || 0), message: `${Number(r.changes || 0)} takılan işlem temizlendi.` };
+        break;
+      }
+      case 'reset_hardware_states': {
+        const h = db.prepare("UPDATE hardware_devices SET connection_status = 'driver_ready', updated_at = ?").run(now);
+        const s = db
+          .prepare("UPDATE scale_plu_profiles SET last_status = 'idle', last_error = NULL, updated_at = ?")
+          .run(now);
+        result = {
+          resetDevices: Number(h.changes || 0),
+          resetScales: Number(s.changes || 0),
+          message: `Donanım (${Number(h.changes || 0)}) ve terazi (${Number(s.changes || 0)}) durumları sıfırlandı.`,
+        };
+        break;
+      }
+    }
+
+    writeAuditLog({
+      businessId: 'biz-default',
+      username: adminUser,
+      action: `ADMIN_SYSTEM_ACTION_${parsed.data.action.toUpperCase()}`,
+      entityType: 'system',
+      details: result,
+    });
+
+    res.json({ ok: true, action: parsed.data.action, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Sistem işlemi tamamlanamadı.' });
+  }
+});
+
+function verifyRemoteAgentHeaders(req: Request): { ok: true; agentToken: string } | { ok: false; status: number; error: string } {
+  const configuredSharedKey = process.env.TG_POS_REMOTE_AGENT_KEY?.trim();
+  if (configuredSharedKey) {
+    const providedKey = String(req.headers['x-tg-agent-key'] || '').trim();
+    const a = Buffer.from(providedKey);
+    const b = Buffer.from(configuredSharedKey);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, status: 401, error: 'Geçersiz veya eksik ajan paylaşım anahtarı.' };
+    }
+  }
+  const agentToken = String(req.headers['x-tg-agent-token'] || '').trim();
+  if (agentToken.length < 24) {
+    return { ok: false, status: 401, error: 'Uzak ajan oturum belirteci gerekli.' };
+  }
+  return { ok: true, agentToken };
+}
+
 // Outbound Customer Terminal Remote Sync Endpoints (Cross-machine Windows/macOS/Linux)
 app.post('/api/remote-agent/sync', (req, res) => {
+  const auth = verifyRemoteAgentHeaders(req);
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
   const schema = z.object({
-    sessionCode: z.string().min(6).max(40),
+    sessionCode: z.string().regex(/^TG-SUP-[A-Z0-9_-]{4,32}$/i),
     businessId: z.string().min(1).max(80),
     licenseKeyHint: z.string().max(80).optional(),
     customerName: z.string().max(120).optional(),
@@ -5104,21 +6085,63 @@ app.post('/api/remote-agent/sync', (req, res) => {
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'Geçersiz uzak ajan paketi' });
 
-  const existing = getDb()
-    .prepare('SELECT status FROM remote_support_nodes WHERE session_code = ?')
-    .get(parsed.data.sessionCode.trim().toUpperCase()) as { status: string } | undefined;
+  const now = Date.now();
+  if (parsed.data.expiresAt <= now || parsed.data.expiresAt > now + 24 * 60 * 60_000) {
+    return res.status(400).json({ error: 'Geçersiz oturum bitiş süresi.' });
+  }
+
+  const normalizedCode = parsed.data.sessionCode.trim().toUpperCase();
+  const db = getDb();
+  const existing = db
+    .prepare('SELECT status, agent_token_hash FROM remote_support_nodes WHERE session_code = ?')
+    .get(normalizedCode) as { status: string; agent_token_hash: string | null } | undefined;
   if (existing?.status === 'revoked') {
     return res.status(403).json({ revoked: true, error: 'Destek oturumu sonlandırılmış.' });
   }
+  if (existing) {
+    if (!verifyRemoteAgentToken(auth.agentToken, existing.agent_token_hash)) {
+      return res.status(403).json({ error: 'Uzak ajan oturum belirteci uyuşmuyor.' });
+    }
+  } else {
+    const localSess = db
+      .prepare('SELECT agent_token_hash FROM remote_support_sessions WHERE session_code = ?')
+      .get(normalizedCode) as { agent_token_hash: string | null } | undefined;
+    if (localSess?.agent_token_hash && !verifyRemoteAgentToken(auth.agentToken, localSess.agent_token_hash)) {
+      return res.status(403).json({ error: 'Uzak ajan oturum belirteci uyuşmuyor.' });
+    }
+  }
 
-  const out = upsertRemoteAgentNode(parsed.data);
+  const out = upsertRemoteAgentNode({ ...parsed.data, agentToken: auth.agentToken });
   res.json(out);
 });
 
 app.post('/api/remote-agent/revoke', (req, res) => {
-  const code = String(req.body?.sessionCode || '').trim();
-  if (!code) return res.status(400).json({ error: 'Destek kodu gerekli' });
-  revokeRemoteAgentNode(code);
+  const auth = verifyRemoteAgentHeaders(req);
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+
+  const code = String(req.body?.sessionCode || '').trim().toUpperCase();
+  if (!/^TG-SUP-[A-Z0-9_-]{4,32}$/.test(code)) {
+    return res.status(400).json({ error: 'Geçerli bir destek kodu gerekli' });
+  }
+
+  const db = getDb();
+  const node = db
+    .prepare('SELECT agent_token_hash FROM remote_support_nodes WHERE session_code = ?')
+    .get(code) as { agent_token_hash: string | null } | undefined;
+  const sess = db
+    .prepare('SELECT agent_token_hash FROM remote_support_sessions WHERE session_code = ?')
+    .get(code) as { agent_token_hash: string | null } | undefined;
+
+  if (!node && !sess) {
+    return res.status(404).json({ error: 'Destek oturumu bulunamadı.' });
+  }
+
+  const expectedHash = node?.agent_token_hash ?? sess?.agent_token_hash;
+  if (!verifyRemoteAgentToken(auth.agentToken, expectedHash)) {
+    return res.status(403).json({ error: 'Destek oturumunu sonlandırma yetkisi doğrulanamadı.' });
+  }
+
+  revokeRemoteAgentNode(code, db);
   res.json({ ok: true });
 });
 
@@ -5155,13 +6178,20 @@ async function startServer() {
     app.use('/assets/scraped', express.static(scrapedDir));
   }
 
+  const httpServer = http.createServer(app);
+  let viteServer: { close: () => Promise<void>; middlewares: express.RequestHandler } | null = null;
+
   if (NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+    viteServer = await createViteServer({
+      server: {
+        middlewareMode: true,
+        ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        ...(process.env.DISABLE_HMR === 'true' ? { hmr: false } : {}),
+      },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    app.use(viteServer.middlewares);
   } else {
     const appRoot = process.env.TG_POS_APP_ROOT ? path.resolve(process.env.TG_POS_APP_ROOT) : process.cwd();
     const distDir = path.resolve(appRoot, 'dist');
@@ -5175,7 +6205,10 @@ async function startServer() {
         app.use('/r/assets', express.static(distAssetsDir));
       }
       app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
+      app.use((req: Request, res: Response, next: NextFunction) => {
+        if (req.method !== 'GET' || req.path.startsWith('/api/')) {
+          return next();
+        }
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
@@ -5189,11 +6222,44 @@ async function startServer() {
 
   startRemoteSupportAgentPoller();
 
-  app.listen(PORT, '0.0.0.0', () => {
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 2500);
+    forceTimer.unref?.();
+    Promise.resolve()
+      .then(() => (viteServer ? viteServer.close().catch(() => {}) : undefined))
+      .then(
+        () =>
+          new Promise<void>((resolve) => {
+            httpServer.close(() => resolve());
+          })
+      )
+      .finally(() => {
+        closeDb();
+        process.exit(0);
+      });
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    console.error('[TG-POS SERVER ERROR]', { code: err?.code, message: err?.message, port: PORT });
+    closeDb();
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`TG POS Ultra-Smart Platform running on http://0.0.0.0:${PORT} (${NODE_ENV})`);
+    prewarmCoreAssistantVoices();
   });
 }
 
 if (process.env.TG_POS_SKIP_LISTEN !== '1') {
-  startServer();
+  startServer().catch((err) => {
+    console.error('[TG-POS STARTUP ERROR]', redactSensitiveData({ message: err?.message, code: err?.code }));
+    closeDb();
+    process.exit(1);
+  });
 }
